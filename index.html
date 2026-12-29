@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Live wallpapers for Mac, Windows, Linux and Android that keep your AMOLED pixels off.">
+<title>amoled-live</title>
+<link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>amoled-live</h1>
+  <nav role="tablist" id="tabs"></nav>
+  <input type="search" id="query" autocomplete="off" spellcheck="false">
+  <div id="order">
+    <select id="sort"></select>
+    <select id="period" hidden></select>
+  </div>
+  <button id="make" type="button" hidden></button>
+  <button id="show-filters" type="button"></button>
+  <label id="login" class="switch" hidden><input type="checkbox" role="switch"><span></span></label>
+  <label id="power" class="switch" hidden><input type="checkbox" role="switch"><span></span></label>
+</header>
+<main>
+  <aside id="filters"></aside>
+  <section id="wall" aria-live="polite"></section>
+  <aside id="panel" hidden></aside>
+</main>
+<div id="menu" role="menu" hidden></div>
+<div id="toast" role="status" hidden></div>
+<dialog id="dialog"></dialog>
+</body>
+</html>
