@@ -18,7 +18,7 @@ use winit::{
     event_loop::{ActiveEventLoop, EventLoop},
     window::{Window, WindowId},
 };
-use wry::{WebView, WebViewBuilder, http::Response};
+use wry::{WebContext, WebView, WebViewBuilder, http::Response};
 
 const SITE: &[(&str, &str, &[u8])] = &[
     ("index.html", "text/html; charset=utf-8", include_bytes!("../../site/index.html")),
@@ -50,6 +50,7 @@ fn screens() -> std::sync::MutexGuard<'static, Vec<Place>> {
 
 struct App {
     window: Option<(WebView, Window)>,
+    web: WebContext,
 }
 
 pub fn run() -> Result<(), String> {
@@ -85,7 +86,9 @@ pub fn run() -> Result<(), String> {
             }
         }
     });
-    events.run_app(&mut App { window: None }).map_err(|e| e.to_string())
+    // Without a folder of its own, WebView2 keeps its files next to the program.
+    let web = WebContext::new(Some(config::dir().join("web")));
+    events.run_app(&mut App { window: None, web }).map_err(|e| e.to_string())
 }
 
 /// For the task bar on Windows and Linux. A Mac takes it from the app bundle.
@@ -118,7 +121,7 @@ impl ApplicationHandler<String> for App {
         let build = || {
             let window = events.create_window(attributes).map_err(|e| e.to_string())?;
             let ours = |url: &str| url.starts_with("amoled://localhost/") || url.starts_with("http://amoled.localhost/");
-            let builder = WebViewBuilder::new()
+            let builder = WebViewBuilder::new_with_web_context(&mut self.web)
                 .with_background_color((0, 0, 0, 255))
                 .with_devtools(cfg!(debug_assertions))
                 .with_navigation_handler(move |url| ours(&url))

@@ -33,6 +33,7 @@ if [ "$(uname)" = Darwin ]; then
 fi
 sleep 2; alive "app window"
 kill "$pid"; wait "$pid" 2>/dev/null
+[ -e "$amoled.WebView2" ] || [ -e "$amoled.exe.WebView2" ] && fail "the webview keeps its files next to the program"
 echo "ok   app window"
 
 visor=wallpapers/visor widow=wallpapers/widow-walk
@@ -62,4 +63,4 @@ fi
 kill "$pid"; wait "$pid" 2>/dev/null
 echo "ok   desktop player"
 [ -s "$log" ] && cat "$log"
-rm -r "$AMOLED_HOME"
+rm -rf "$AMOLED_HOME" || true # on Windows the webview may still hold its files

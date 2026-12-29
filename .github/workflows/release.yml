@@ -21,6 +21,7 @@ jobs:
   build:
     needs: version
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: macos-latest, name: mac }
