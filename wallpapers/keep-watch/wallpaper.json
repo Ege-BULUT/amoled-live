@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "id": "keep-watch",
+  "title": "Keep Watch",
+  "author": "Ege-BULUT",
+  "description": "The castle is dark. One guard with a lantern walks the walls all night, and the stone only exists where he is.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "minimal",
+    "cinematic"
+  ],
+  "tags": [
+    "medieval",
+    "castle",
+    "night"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 90,
+  "fps": 30,
+  "params": [
+    {
+      "name": "lantern",
+      "label": "Lantern",
+      "type": "color",
+      "default": "#ffb347"
+    },
+    {
+      "name": "stone",
+      "label": "Stone",
+      "type": "color",
+      "default": "#8f9bb3"
+    },
+    {
+      "name": "walk",
+      "label": "Guard's pace",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.2,
+      "max": 3.0
+    },
+    {
+      "name": "reach",
+      "label": "Lantern reach",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 2.0
+    }
+  ]
+}

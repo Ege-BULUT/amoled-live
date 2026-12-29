@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "id": "vesper-rose",
+  "title": "Vesper Rose",
+  "author": "Ege-BULUT",
+  "description": "A rose window at evening prayer. The sun goes down behind the glass and takes the colours with it, pane by pane.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "psychedelic",
+    "cinematic"
+  ],
+  "tags": [
+    "gothic",
+    "colorful",
+    "cathedral",
+    "stained-glass"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 104,
+  "fps": 30,
+  "params": [
+    {
+      "name": "hours",
+      "label": "Speed of the sun",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 6.0
+    },
+    {
+      "name": "lead",
+      "label": "Lead between panes",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 2.0
+    },
+    {
+      "name": "sun",
+      "label": "Sunlight",
+      "type": "color",
+      "default": "#ffe2b0"
+    }
+  ]
+}

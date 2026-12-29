@@ -1,0 +1,21 @@
+// Draws the character grid. This is the only full-resolution work an ASCII
+// wallpaper does: two texture reads per pixel, and none for the blank cells.
+void main() {
+    vec2 at = (gl_FragCoord.xy - G[3].xy) / G[3].zw;
+    vec4 c = texelFetch(sampler2D(al_a, al_s), ivec2(floor(at)), 0);
+    float id = floor(c.a * 255.0 + 0.5) - 32.0;
+    vec3 rgb = vec3(0.0);
+    if (id > 0.5) {
+        vec2 f = fract(at);
+        if (G[1].w > 0.5) f.y = 1.0 - f.y;
+        f = clamp(f, vec2(1.0 / 64.0, 1.0 / 128.0), vec2(63.0 / 64.0, 127.0 / 128.0));
+        vec2 tile = vec2(mod(id, 16.0), floor(id / 16.0));
+        float d = textureLod(sampler2D(al_b, al_s), (tile + f) / vec2(16.0, 6.0), 0.0).r;
+        // The atlas stores distance over 8 of 64 texels per cell height.
+        float px = (d - 0.5) * 16.0 / 64.0 * G[3].w;
+        // Small characters lose ink to antialiasing, so their strokes get heavier.
+        float weight = 0.5 + 0.35 * smoothstep(26.0, 10.0, G[3].w);
+        rgb = c.rgb * clamp(px + weight, 0.0, 1.0) * al_fade();
+    }
+    al_out = vec4(rgb, 1.0);
+}

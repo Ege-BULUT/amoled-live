@@ -1,0 +1,379 @@
+//! Draws a wallpaper with wgpu. Used by the desktop player and by `amoled render`.
+use crate::format::{Overrides, Pass, Wallpaper};
+use wgpu::*;
+
+const MEMORY: u32 = 64;
+const VERTEX: &str = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}";
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    pub time: f32,
+    pub day: f32,
+    pub dt: f32,
+    /// Same coordinates as the shader's `uv`.
+    pub pointer: [f32; 2],
+    pub down: bool,
+    pub click: [f32; 2],
+    pub click_age: f32,
+}
+
+pub struct Gpu {
+    pub adapter: Adapter,
+    pub device: Device,
+    pub queue: Queue,
+    binds: BindGroupLayout,
+    layout: PipelineLayout,
+    vertex: ShaderModule,
+    sampler: Sampler,
+    font: TextureView,
+    blank: TextureView,
+}
+
+impl Gpu {
+    pub fn new(instance: &Instance, surface: Option<&Surface>) -> Result<Self, String> {
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::LowPower,
+            compatible_surface: surface,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("no usable GPU: {e}"))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            required_limits: Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+            memory_hints: MemoryHints::MemoryUsage,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("GPU device: {e}"))?;
+
+        let texture = |binding, filterable| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Texture {
+                sample_type: TextureSampleType::Float { filterable },
+                view_dimension: TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let entry = |binding, ty| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let binds = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                entry(0, BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                }),
+                texture(1, false),
+                texture(2, true),
+                entry(3, BindingType::Sampler(SamplerBindingType::Filtering)),
+                texture(4, true),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&binds)],
+            immediate_size: 0,
+        });
+        let vertex = device.create_shader_module(ShaderModuleDescriptor {
+            label: None,
+            source: ShaderSource::Wgsl(VERTEX.into()),
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let font = image::load_from_memory(include_bytes!("../runtime/font.png"))
+            .map_err(|e| e.to_string())?
+            .to_luma8();
+        let font = upload(&device, &queue, font.width(), font.height(), TextureFormat::R8Unorm, &font);
+        let blank = upload(&device, &queue, 1, 1, TextureFormat::Rgba8Unorm, &[0, 0, 0, 255]);
+        Ok(Self { adapter, device, queue, binds, layout, vertex, sampler, font, blank })
+    }
+
+    fn pipeline(&self, module: naga::Module, format: TextureFormat) -> RenderPipeline {
+        let fragment = self.device.create_shader_module(ShaderModuleDescriptor {
+            label: None,
+            source: ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+        });
+        self.device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&self.layout),
+            vertex: VertexState {
+                module: &self.vertex,
+                entry_point: None,
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(FragmentState {
+                module: &fragment,
+                entry_point: None,
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    fn bind(&self, uniforms: &Buffer, a: &TextureView, b: &TextureView, c: &TextureView) -> BindGroup {
+        let entry = |binding, resource| BindGroupEntry { binding, resource };
+        self.device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &self.binds,
+            entries: &[
+                entry(0, uniforms.as_entire_binding()),
+                entry(1, BindingResource::TextureView(a)),
+                entry(2, BindingResource::TextureView(b)),
+                entry(3, BindingResource::Sampler(&self.sampler)),
+                entry(4, BindingResource::TextureView(c)),
+            ],
+        })
+    }
+}
+
+fn target(device: &Device, w: u32, h: u32, format: TextureFormat, extra: TextureUsages) -> Texture {
+    device.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::TEXTURE_BINDING | extra,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+fn upload(device: &Device, queue: &Queue, w: u32, h: u32, format: TextureFormat, data: &[u8]) -> TextureView {
+    let texture = target(device, w, h, format, TextureUsages::COPY_DST);
+    queue.write_texture(
+        texture.as_image_copy(),
+        data,
+        TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(data.len() as u32 / h), rows_per_image: None },
+        texture.size(),
+    );
+    texture.create_view(&Default::default())
+}
+
+struct Memory {
+    pipeline: RenderPipeline,
+    views: [TextureView; 2],
+    current: usize,
+}
+
+struct Grid {
+    glyphs: RenderPipeline,
+    rows: u32,
+    size: (u32, u32),
+    /// Rebuilt when the output size changes: cell texture and its bind group.
+    cells: Option<(TextureView, BindGroup)>,
+    layout: [f32; 4],
+}
+
+pub struct Scene {
+    main: RenderPipeline,
+    memory: Option<Memory>,
+    grid: Option<Grid>,
+    uniforms: Buffer,
+    params: [[f32; 4]; crate::format::MAX_PARAMS],
+    binds: [BindGroup; 2],
+}
+
+impl Scene {
+    pub fn new(
+        gpu: &Gpu,
+        w: &Wallpaper,
+        rows: Option<u32>,
+        overrides: &Overrides,
+        format: TextureFormat,
+    ) -> Result<Self, String> {
+        let rows = rows.or(w.manifest.rows);
+        let main_format = if rows.is_some() { TextureFormat::Rgba8Unorm } else { format };
+        let uniforms = gpu.device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 16 * (4 + crate::format::MAX_PARAMS as u64),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let (aw, ah, art) = w.art_grid();
+        let art = upload(&gpu.device, &gpu.queue, aw, ah, TextureFormat::R8Unorm, &art);
+        let views = [0, 1].map(|_| {
+            target(&gpu.device, MEMORY, MEMORY, TextureFormat::Rgba32Float, TextureUsages::RENDER_ATTACHMENT)
+                .create_view(&Default::default())
+        });
+        let binds = [0, 1].map(|i| gpu.bind(&uniforms, &views[i], &art, &gpu.blank));
+        let memory = match w.state {
+            Some(_) => Some(Memory {
+                pipeline: gpu.pipeline(w.compile(Pass::State)?.0, TextureFormat::Rgba32Float),
+                views,
+                current: 0,
+            }),
+            None => None,
+        };
+        let grid = match rows {
+            Some(rows) => Some(Grid {
+                glyphs: gpu.pipeline(w.compile(Pass::Glyph)?.0, format),
+                rows,
+                size: (0, 0),
+                cells: None,
+                layout: [0.0; 4],
+            }),
+            None => None,
+        };
+        Ok(Self {
+            main: gpu.pipeline(w.compile(w.main_pass(rows))?.0, main_format),
+            memory,
+            grid,
+            params: w.uniforms(overrides)?,
+            uniforms,
+            binds,
+        })
+    }
+
+    pub fn set_params(&mut self, w: &Wallpaper, overrides: &Overrides) -> Result<(), String> {
+        self.params = w.uniforms(overrides)?;
+        Ok(())
+    }
+
+    pub fn has_memory(&self) -> bool {
+        self.memory.is_some()
+    }
+
+    /// Advance the wallpaper's memory by `input.dt` and, with a view, draw a frame.
+    pub fn frame(&mut self, gpu: &Gpu, view: Option<&TextureView>, size: (u32, u32), input: &Input) {
+        if let Some(grid) = &mut self.grid
+            && (grid.size != size || grid.cells.is_none())
+        {
+            grid.resize(gpu, &self.uniforms, size);
+        }
+        let i = input;
+        let layout = self.grid.as_ref().map_or([0.0; 4], |g| g.layout);
+        let host = [
+            [size.0 as f32, size.1 as f32, i.time, i.day],
+            [i.pointer[0], i.pointer[1], i.down as u8 as f32, 0.0],
+            [i.click[0], i.click[1], i.click_age, i.dt],
+            layout,
+        ];
+        gpu.queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&host));
+        gpu.queue.write_buffer(&self.uniforms, 64, bytemuck::cast_slice(&self.params));
+
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let mut current = 0;
+        if let Some(m) = &mut self.memory {
+            pass(&mut encoder, &m.views[1 - m.current], &m.pipeline, &self.binds[m.current]);
+            m.current = 1 - m.current;
+            current = m.current;
+        }
+        if let Some(view) = view {
+            match &self.grid {
+                Some(Grid { cells: Some((cells, bind)), glyphs, .. }) => {
+                    pass(&mut encoder, cells, &self.main, &self.binds[current]);
+                    pass(&mut encoder, view, glyphs, bind);
+                }
+                _ => pass(&mut encoder, view, &self.main, &self.binds[current]),
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
+    }
+}
+
+impl Grid {
+    fn resize(&mut self, gpu: &Gpu, uniforms: &Buffer, (w, h): (u32, u32)) {
+        // Whole, even cell heights keep every character identical.
+        let height = ((w.min(h) as f32 / self.rows as f32 / 2.0).round() * 2.0).max(4.0);
+        let width = height / 2.0;
+        let (cols, rows) = ((w as f32 / width).ceil(), (h as f32 / height).ceil());
+        self.layout = [
+            (w as f32 - cols * width) / 2.0,
+            (h as f32 - rows * height) / 2.0,
+            width,
+            height,
+        ];
+        let usage = TextureUsages::RENDER_ATTACHMENT;
+        let view = target(&gpu.device, cols as u32, rows as u32, TextureFormat::Rgba8Unorm, usage)
+            .create_view(&Default::default());
+        let bind = gpu.bind(uniforms, &view, &gpu.font, &gpu.blank);
+        self.cells = Some((view, bind));
+        self.size = (w, h);
+    }
+}
+
+fn pass(encoder: &mut CommandEncoder, view: &TextureView, pipeline: &RenderPipeline, bind: &BindGroup) {
+    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store },
+        })],
+        ..Default::default()
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+/// Renders without a window. Memory is simulated from zero at the wallpaper's own fps.
+pub struct Offscreen {
+    pub gpu: Gpu,
+    texture: Texture,
+    size: (u32, u32),
+}
+
+impl Offscreen {
+    pub const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+
+    pub fn new(size: (u32, u32)) -> Result<Self, String> {
+        let gpu = Gpu::new(&Instance::new(InstanceDescriptor::new_without_display_handle()), None)?;
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        let texture = target(&gpu.device, size.0, size.1, Self::FORMAT, usage);
+        Ok(Self { gpu, texture, size })
+    }
+
+    pub fn draw(&self, scene: &mut Scene, input: &Input, visible: bool) {
+        let view = visible.then(|| self.texture.create_view(&Default::default()));
+        scene.frame(&self.gpu, view.as_ref(), self.size, input);
+    }
+
+    pub fn wait(&self) {
+        let _ = self.gpu.device.poll(PollType::wait_indefinitely());
+    }
+
+    pub fn read(&self) -> Result<image::RgbaImage, String> {
+        let (w, h) = self.size;
+        let stride = (w * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.gpu.device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: (stride * h) as u64,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None },
+            },
+            self.texture.size(),
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        buffer.map_async(MapMode::Read, .., |_| {});
+        self.wait();
+        let data = buffer.get_mapped_range(..).map_err(|e| e.to_string())?;
+        let pixels = data.chunks(stride as usize).flat_map(|row| &row[..w as usize * 4]).copied().collect();
+        Ok(image::RgbaImage::from_raw(w, h, pixels).unwrap())
+    }
+}

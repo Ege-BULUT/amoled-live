@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "id": "visor",
+  "title": "Visor",
+  "author": "Ege-BULUT",
+  "description": "A great helm in the dark. A torch passes, or your pointer is the torch. Something in there looks back.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "cinematic",
+    "minimal"
+  ],
+  "tags": [
+    "armour",
+    "warrior",
+    "medieval",
+    "interactive"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 100,
+  "fps": 30,
+  "params": [
+    {
+      "name": "torch",
+      "label": "Torch",
+      "type": "color",
+      "default": "#ffb066"
+    },
+    {
+      "name": "brass",
+      "label": "Brass cross",
+      "type": "color",
+      "default": "#d8a24a"
+    },
+    {
+      "name": "turn_speed",
+      "label": "Turning",
+      "type": "float",
+      "default": 0.35,
+      "min": 0.0,
+      "max": 1.5
+    },
+    {
+      "name": "eyes",
+      "label": "Someone inside",
+      "type": "bool",
+      "default": true
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "widow-walk",
+  "title": "Widow Walk",
+  "author": "Ege-BULUT",
+  "description": "A black widow lives on this web. Click a thread and she walks to it. Click the dark and she spins her way there, slowly.",
+  "categories": ["ascii-art"],
+  "styles": ["minimal", "cinematic"],
+  "tags": ["spider", "spider-web", "gothic", "insects", "interactive"],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 96,
+  "fps": 30,
+  "params": [
+    {"name": "silk", "label": "Silk", "type": "color", "default": "#a9c4d6"},
+    {"name": "mark", "label": "Hourglass", "type": "color", "default": "#ff1e2d"},
+    {"name": "pace", "label": "Walking pace", "type": "float", "default": 1.0, "min": 0.3, "max": 3.0},
+    {"name": "dew", "label": "Dew", "type": "float", "default": 0.5, "min": 0.0, "max": 1.0},
+    {"name": "wander", "label": "Wanders on her own", "type": "bool", "default": true}
+  ]
+}
