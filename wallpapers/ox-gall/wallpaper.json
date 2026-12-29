@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "ox-gall",
+  "title": "Ox Gall",
+  "author": "Ege-BULUT",
+  "description": "Ebru, the Turkish art of painting on water, on water that is switched off. Click to let paint fall, move the pointer to comb it. Drops of plain ox gall push the colours apart and stay black.",
+  "categories": ["fluid", "abstract"],
+  "styles": ["psychedelic", "soft"],
+  "tags": ["ebru", "marbling", "ink", "colorful", "interactive"],
+  "poster": 14,
+  "license": "CC-BY-4.0",
+  "draws": "pixels",
+  "fps": 30,
+  "params": [
+    {"name": "red", "label": "Gülbahar red", "type": "color", "default": "#d8321f"},
+    {"name": "blue", "label": "Lahore indigo", "type": "color", "default": "#2350c4"},
+    {"name": "ochre", "label": "Oxide yellow", "type": "color", "default": "#eba52c"},
+    {"name": "green", "label": "Çamlıca green", "type": "color", "default": "#1d8a74"},
+    {"name": "white", "label": "Lead white", "type": "color", "default": "#f1e7d6"},
+    {"name": "pace", "label": "Pace of the drops", "type": "float", "default": 1.0, "min": 0.0, "max": 4.0},
+    {"name": "gall", "label": "Share of plain gall", "type": "float", "default": 0.2, "min": 0.0, "max": 0.9},
+    {"name": "clear", "label": "Clear water for your icons", "type": "float", "default": 0.0, "min": 0.0, "max": 2.0},
+    {"name": "settle", "label": "Paint flows back", "type": "float", "default": 0.3, "min": 0.0, "max": 1.0}
+  ]
+}

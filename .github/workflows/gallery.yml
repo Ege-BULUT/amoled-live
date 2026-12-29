@@ -3,7 +3,7 @@ name: Gallery
 on:
   push:
     branches: [main]
-    paths: ["wallpapers/**", "site/**", "player/**", "tools/**", ".github/workflows/gallery.yml"]
+    paths: ["wallpapers/**", "site/**", "landing/**", "player/**", "tools/**", ".github/workflows/gallery.yml"]
   schedule:
     - cron: "17 * * * *" # likes, for the hot and top lists
   workflow_dispatch:
@@ -28,7 +28,8 @@ jobs:
       - run: node tools/likes.js likes.json
         env: { GITHUB_TOKEN: "${{ github.token }}" }
       - run: player/target/release/amoled index wallpapers -o dist --likes likes.json
-      - run: cp site/* dist/
+      # The landing page is the front door, and the page the apps share is the gallery behind it.
+      - run: cp site/* dist/ && mv dist/index.html dist/gallery.html && cp landing/* dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: unsigned, path: dist, retention-days: 1 }
   # The key lives in its own job, away from everything that reads strangers' files.

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<title>amoled-live: live wallpapers that keep your pixels off</title>
+<meta name="description" content="Free live wallpapers for Mac, Windows, Linux and Android that leave most of an AMOLED screen switched off. They answer your pointer.">
+<meta property="og:title" content="amoled-live">
+<meta property="og:description" content="Live wallpapers that keep your pixels off.">
+<meta property="og:image" content="https://amoled-live.vercel.app/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="landing.css">
+<script type="module" src="landing.js"></script>
+</head>
+<body>
+<div id="stage" aria-hidden="true"></div>
+<header>
+  <a class="name" href="./">amoled-live</a>
+  <nav>
+    <a href="gallery.html" data-t="gallery">Gallery</a>
+    <a href="https://github.com/Ege-BULUT/amoled-live">GitHub</a>
+    <button type="button" id="language" lang="tr">Türkçe</button>
+  </nav>
+</header>
+<main>
+  <section data-wallpaper="perigee" data-set='{"side":0.62}' data-set-tall='{}'>
+    <div class="words">
+      <h1 data-t="moon">Black
+means off.</h1>
+      <p data-t="moonText">Live wallpapers for Mac, Windows, Linux and Android. On an AMOLED screen a black pixel gives no light and draws no power, so these leave most of the screen black.</p>
+      <p class="actions"><a class="get" id="get" href="#get-it" data-t="get">Download</a> <a href="gallery.html" data-t="browse">Browse the gallery</a></p>
+      <p class="try" data-t="moonTry">Your pointer is the Sun. Click for an eclipse.</p>
+    </div>
+  </section>
+  <section data-wallpaper="ox-gall" data-set='{"clear":0.93,"gall":0.08}' data-set-tall='{"clear":1.62,"gall":0.1}'>
+    <div class="words">
+      <h2 data-t="ebru">Drop paint,
+then comb it.</h2>
+      <p data-t="ebruText">This is ebru, and all of it is a page of code. Your graphics card draws every frame fresh, so there is no video to play. The whole player needs about 80 MB of memory for two screens, and stops when a window covers them.</p>
+      <p class="try" data-t="ebruTry">Click the water. Drag through the paint.</p>
+    </div>
+  </section>
+  <section data-wallpaper="still-warm" id="letters">
+    <div class="words">
+      <h2 data-t="paint">A painting,
+or letters.</h2>
+      <p data-t="paintText">Any wallpaper turns into ASCII art with one slider. So do your own pictures, GIFs and videos.</p>
+      <label class="slider"><span data-t="slider">Size of the letters</span><input type="range" id="rows" min="0" max="100" value="0"></label>
+      <p class="try" data-t="paintTry">You hold the candle. Click to blow it out.</p>
+    </div>
+  </section>
+  <section data-wallpaper="widow-walk" data-shift="0.17">
+    <div class="words">
+      <h2 data-t="spider">A spider,
+not a virus.</h2>
+      <p data-t="spiderText">A wallpaper here cannot open a file, reach the internet or run a program. Every package is signed, and its code is translated again on your computer before the graphics card sees it.</p>
+      <p class="try" data-t="spiderTry">Touch a thread and she comes.</p>
+    </div>
+  </section>
+  <section data-wallpaper="drawer-nine" data-set='{"side":1}'>
+    <div class="words">
+      <h2 data-t="wings">Change one,
+pass it on.</h2>
+      <p data-t="wingsText">Every wallpaper is a folder of text and pictures that anyone may remix. Edit it by hand or let your coding agent do it, then share it under any name. A remix needs no account.</p>
+      <p class="try" data-t="wingsTry">Move, and they follow. Click, and they scatter.</p>
+    </div>
+  </section>
+  <section id="get-it">
+    <div class="words">
+      <h2 data-t="end">Now put one
+on your desktop.</h2>
+      <ul id="downloads">
+        <li data-file="mac.dmg"><a href="https://github.com/Ege-BULUT/amoled-live/releases/latest">macOS</a> <span data-t="mac">13 or later</span></li>
+        <li data-file="windows-setup.exe"><a href="https://github.com/Ege-BULUT/amoled-live/releases/latest">Windows</a> <span data-t="windows">10 or later</span></li>
+        <li data-file="linux.deb"><a href="https://github.com/Ege-BULUT/amoled-live/releases/latest">Linux</a> <span data-t="linux">Debian and Ubuntu, X11</span></li>
+        <li data-file="android.apk"><a href="https://github.com/Ege-BULUT/amoled-live/releases/latest">Android</a> <span data-t="android">8 or later</span></li>
+      </ul>
+      <p data-t="warn">The programs are not registered with Apple or Microsoft, so both systems warn you the first time. On a Mac, open System Settings, Privacy &amp; Security, and choose Open Anyway. On Windows, choose More info, then Run anyway.</p>
+      <p><a href="https://github.com/Ege-BULUT/amoled-live/releases/latest" data-t="other">Portable versions and checksums</a></p>
+      <p class="credits" data-t="credits">Moon: NASA, Lunar Reconnaissance Orbiter. Painting: Jan Davidsz. de Heem, Vase of Flowers, National Gallery of Art. Butterflies: Didier Descouens, Muséum de Toulouse (CC BY-SA 4.0), and USGS.</p>
+    </div>
+  </section>
+</main>
+<p id="off" hidden></p>
+</body>
+</html>

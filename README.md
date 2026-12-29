@@ -2,7 +2,9 @@
 
 Live wallpapers for macOS, Windows, Linux and Android, made for screens where black means off.
 
-A wallpaper here is a small folder of text: a manifest and a GPU shader. There is no browser engine behind your desktop and no program inside a wallpaper. They are ASCII art to begin with, where the shader runs once per character instead of once per pixel, so a frame takes well under a millisecond on a laptop.
+**[See them move](https://amoled-live.vercel.app)** or [browse the gallery](https://amoled-live.vercel.app/gallery.html).
+
+A wallpaper here is a small folder: a manifest, a GPU shader and sometimes a few pictures. There is no browser engine behind your desktop and no program inside a wallpaper. Many are ASCII art, where the shader runs once per character instead of once per pixel, so a frame takes well under a millisecond on a laptop.
 
 ## Use it
 

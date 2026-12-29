@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "still-warm",
+  "title": "Still Warm",
+  "author": "Ege-BULUT",
+  "description": "A bouquet painted around 1660, lit by the candle in your hand. The paint has relief and the stems give way as you pass. Click to blow the candle out. After Jan Davidsz. de Heem, Vase of Flowers, National Gallery of Art.",
+  "categories": ["nature"],
+  "styles": ["cinematic", "soft"],
+  "tags": ["flowers", "painting", "baroque", "candle", "interactive"],
+  "poster": 6,
+  "license": "CC-BY-4.0",
+  "draws": "pixels",
+  "fps": 30,
+  "params": [
+    {"name": "side", "label": "Position", "type": "float", "default": 0.42, "min": -1.0, "max": 1.0},
+    {"name": "size", "label": "Size", "type": "float", "default": 1.12, "min": 0.6, "max": 2.0},
+    {"name": "flame", "label": "Candle", "type": "color", "default": "#ffd9a6"},
+    {"name": "reach", "label": "Reach of the light", "type": "float", "default": 0.85, "min": 0.2, "max": 1.6},
+    {"name": "dusk", "label": "Light left in the room", "type": "float", "default": 0.24, "min": 0.0, "max": 1.0},
+    {"name": "wind", "label": "Draught", "type": "float", "default": 1.0, "min": 0.0, "max": 3.0}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "drawer-nine",
+  "title": "Drawer Nine",
+  "author": "Ege-BULUT",
+  "description": "A museum drawer of butterflies that were only asleep. Move the pointer and they fly to it, click and they scatter. Their colours turn with the light. Photographs: Didier Descouens, Muséum de Toulouse (CC BY-SA 4.0), and USGS Bee Inventory and Monitoring Lab (public domain).",
+  "categories": ["nature", "organic"],
+  "styles": ["cinematic", "soft"],
+  "tags": ["butterfly", "insects", "museum", "colorful", "interactive"],
+  "poster": 3,
+  "license": "CC-BY-SA-4.0",
+  "draws": "pixels",
+  "fps": 30,
+  "params": [
+    {"name": "size", "label": "Size", "type": "float", "default": 1.0, "min": 0.5, "max": 1.8},
+    {"name": "side", "label": "Leave room for text", "type": "float", "default": 0.0, "min": 0.0, "max": 1.0},
+    {"name": "restless", "label": "Restlessness", "type": "float", "default": 1.0, "min": 0.0, "max": 5.0},
+    {"name": "shimmer", "label": "Shimmer", "type": "float", "default": 1.0, "min": 0.0, "max": 2.0}
+  ]
+}
