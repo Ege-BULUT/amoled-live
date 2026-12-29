@@ -42,6 +42,21 @@ fi
 "$amoled" set "$visor" >> "$log" 2>&1 || fail "set"
 "$amoled" run >> "$log" 2>&1 & pid=$!
 sleep 4; alive "player"
+if [ "$(uname)" = Darwin ]; then
+  # Every screen has a wallpaper window of exactly its size.
+  osascript -l JavaScript - "$pid" <<'JXA' || fail "wallpaper windows do not match the screens"
+ObjC.import('AppKit'); ObjC.import('CoreGraphics');
+function run([pid]) {
+  const screens = $.NSScreen.screens.js.map(s => s.frame), top = screens[0].size.height;
+  const want = screens.map(f => [f.origin.x, top - f.origin.y - f.size.height, f.size.width, f.size.height].join(' ')).sort();
+  const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)));
+  const have = all.filter(w => w.kCGWindowOwnerPID == pid && w.kCGWindowIsOnscreen && w.kCGWindowLayer < -1000)
+    .map(w => w.kCGWindowBounds).map(b => [b.X, b.Y, b.Width, b.Height].join(' ')).sort();
+  if (want.join() !== have.join()) throw new Error(`screens: ${want}, windows: ${have}`);
+  return `ok   wallpaper on ${have.length} screen(s): ${have.join(', ')}`;
+}
+JXA
+fi
 "$amoled" set "$widow" >> "$log" 2>&1; sleep 3; alive "changing the wallpaper"
 "$amoled" pause; sleep 1; alive "pause"; "$amoled" resume; sleep 1; alive "resume"
 kill "$pid"; wait "$pid" 2>/dev/null

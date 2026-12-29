@@ -86,6 +86,8 @@ mod tests {
         let a = place("a", (0, 0), (1440 * s, 900 * s), s as f64);
         let b = place("b", (1440, 0), (1920, 1080), 1.0);
         let c = place("c", (3360, 0), (1920, 1080), 1.0);
+        // Each screen by its own scale: with that of the main one, b would be 960 x 540.
+        assert_eq!((a.rect(), b.rect()), ([0.0, 0.0, 1440.0, 900.0], [1440.0, 0.0, 1920.0, 1080.0]));
         let all = [a.clone(), b.clone(), c.clone()];
         let near = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).abs() < 0.002 && (p[1] - q[1]).abs() < 0.002;
         let (ca, cb, cc) = (canvas(&a, &all), canvas(&b, &all), canvas(&c, &all));

@@ -2,11 +2,14 @@ package com.egebulut.amoledlive
 
 import android.app.WallpaperManager
 import android.content.Context
+import android.os.SystemClock
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArraySet
 
@@ -68,13 +71,30 @@ class Library private constructor(private val app: Context) {
 
     // --- the gallery
 
-    fun fetch(path: String, limit: Int): ByteArray {
+    /** From the gallery, or else the copy inside the app: a phone may be offline on the first day. */
+    fun fetch(path: String, limit: Int): ByteArray = try {
+        download(path, limit)
+    } catch (e: IOException) {
+        bundled(path) ?: throw e
+    }
+
+    private fun bundled(path: String) = runCatching { app.assets.open("gallery/$path").use { it.readBytes() } }.getOrNull()
+
+    /** After a dead connection the copy inside the app answers at once until this time. */
+    @Volatile
+    private var retryAt = 0L
+
+    private fun download(path: String, limit: Int): ByteArray {
+        if (SystemClock.elapsedRealtime() < retryAt) throw IOException("the gallery cannot be reached")
         val connection = URL("${BuildConfig.GALLERY}/$path").openConnection() as HttpURLConnection
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 30_000
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 15_000
         try {
-            check(connection.responseCode == 200) { "$path: HTTP ${connection.responseCode}" }
+            if (connection.responseCode != 200) throw IOException("$path: HTTP ${connection.responseCode}")
             return connection.inputStream.use { Package.read(it, limit) }
+        } catch (e: SocketTimeoutException) {
+            retryAt = SystemClock.elapsedRealtime() + 60_000
+            throw e
         } finally {
             connection.disconnect()
         }
@@ -82,15 +102,29 @@ class Library private constructor(private val app: Context) {
 
     /** Download and verify the index. Refuses one that is older than the last one seen. */
     @Synchronized
-    fun index(): ByteArray {
-        val bytes = fetch("index.json", Package.MAX_UNPACKED)
-        val signature = Base64.decode(fetch("index.sig", 1024), Base64.DEFAULT)
+    fun index(): ByteArray = try {
+        fun online(past: String) = accept(download("index.json$past", Package.MAX_UNPACKED), download("index.sig$past", 1024))
+        try {
+            online("")
+        } catch (_: IllegalStateException) {
+            // A cache on the way can pair a new index with an old signature. Ask past it once.
+            online("?${System.currentTimeMillis()}")
+        }
+    } catch (e: Exception) {
+        // Not remembered as seen: a public index made shortly before this app is fine too.
+        val (bytes, signature) = bundled("index.json") to bundled("index.sig")
+        if (bytes == null || signature == null) throw e
+        accept(bytes, signature, remember = false)
+    }
+
+    private fun accept(bytes: ByteArray, text: ByteArray, remember: Boolean = true): ByteArray {
+        val signature = Base64.decode(text, Base64.DEFAULT)
         val key = app.assets.open("trusted.pub").use { Base64.decode(it.readBytes(), Base64.DEFAULT) }
         check(Package.verify(key, bytes, signature)) { "the signature is not valid, refusing to use this data" }
         val issued = JSONObject(String(bytes)).getLong("issued")
         val seen = config.optLong("issued")
         check(issued >= seen) { "the gallery sent an index older than one already seen, refusing it" }
-        if (issued > seen) edit { it.put("issued", issued) }
+        if (remember && issued > seen) edit { it.put("issued", issued) }
         return bytes
     }
 
@@ -98,8 +132,10 @@ class Library private constructor(private val app: Context) {
         val all = JSONObject(String(index())).getJSONArray("wallpapers")
         val entry = (0 until all.length()).map(all::getJSONObject).find { it.getJSONObject("manifest").getString("id") == id }
         checkNotNull(entry) { "no wallpaper called '$id'" }
-        val bytes = fetch("p/$id.amoled", Package.MAX_PACKED)
-        check(Package.sha256(bytes) == entry.getString("sha256")) { "the package does not match the signed index, refusing it" }
+        val sha256 = entry.getString("sha256")
+        bundled("p/$id.amoled")?.let { if (Package.sha256(it) == sha256) return it }
+        val bytes = download("p/$id.amoled", Package.MAX_PACKED)
+        check(Package.sha256(bytes) == sha256) { "the package does not match the signed index, refusing it" }
         return bytes
     }
 

@@ -59,6 +59,8 @@ struct Screen {
     window: Arc<Window>,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
+    /// Size, position and scale all come from here, never from the window: a window
+    /// that is not on its screen yet answers with the scale of another one.
     place: Place,
     running: Option<Running>,
     occluded: bool,
@@ -72,18 +74,20 @@ impl Screen {
 
     /// The whole picture, of which this window shows the part at `offset`.
     fn canvas(&self) -> Canvas {
-        let own = Canvas { size: self.window.inner_size().into(), offset: [0.0; 2] };
+        let own = Canvas { size: self.place.size, offset: [0.0; 2] };
         self.running.as_ref().and_then(|r| r.show.canvas).unwrap_or(own)
     }
 
     /// Pointer in the shader's `uv`, or far away when it is not on this picture.
     fn pointer(&self) -> [f32; 2] {
         let at = || {
-            let (p, _) = host::pointer(self.window.scale_factor())?;
-            let origin = self.window.inner_position().ok()?;
+            // Wayland does not say where a preview is, so nothing is known about the pointer.
+            self.window.inner_position().ok()?;
+            let (p, _) = host::pointer(self.place.scale)?;
+            let origin = self.place.position;
             let Canvas { size, offset } = self.canvas();
             let (w, h) = (size.0 as f64, size.1 as f64);
-            let (x, y) = (p.0 - origin.x as f64 + offset[0] as f64, p.1 - origin.y as f64 + offset[1] as f64);
+            let (x, y) = (p.0 - origin.0 as f64 + offset[0] as f64, p.1 - origin.1 as f64 + offset[1] as f64);
             let inside = (0.0..w).contains(&x) && (0.0..h).contains(&y);
             inside.then(|| [((x * 2.0 - w) / w.min(h)) as f32, ((h - y * 2.0) / w.min(h)) as f32])
         };
@@ -259,12 +263,12 @@ impl Player {
     fn fit(&mut self) {
         let Some(gpu) = &self.gpu else { return };
         for s in &mut self.screens {
-            let size = s.window.inner_size();
+            let (width, height) = s.place.size;
             let scale = s.running.as_mut().map_or(1.0, |r| {
                 r.fresh = true;
                 render_scale(r)
             });
-            let (width, height) = (((size.width as f32 * scale) as u32).max(1), ((size.height as f32 * scale) as u32).max(1));
+            let (width, height) = (((width as f32 * scale) as u32).max(1), ((height as f32 * scale) as u32).max(1));
             if (s.config.width, s.config.height) != (width, height) || s.surface.get_configuration().is_none() {
                 s.config.width = width;
                 s.config.height = height;
@@ -273,7 +277,7 @@ impl Player {
         }
     }
 
-    fn open(&mut self, events: &ActiveEventLoop, place: Place) -> Result<(), String> {
+    fn open(&mut self, events: &ActiveEventLoop, mut place: Place) -> Result<(), String> {
         let mut attributes = Window::default_attributes().with_title("amoled-live");
         if self.preview {
             attributes = attributes.with_inner_size(LogicalSize::new(1280, 720));
@@ -298,12 +302,19 @@ impl Player {
             self.gpu = Some(Gpu::new(&self.instance, Some(&surface))?);
         }
         let gpu = self.gpu.as_ref().unwrap();
+        if self.preview {
+            place.size = window.inner_size().into();
+            place.position = window.inner_position().map_or((0, 0), Into::into);
+            place.scale = window.scale_factor();
+        }
         let mut config = surface
             .get_default_config(&gpu.adapter, place.size.0.max(1), place.size.1.max(1))
             .ok_or("this GPU cannot draw to the desktop window")?;
         // Colours are authored in display space, so avoid a second sRGB curve.
         config.format = config.format.remove_srgb_suffix();
-        config.desired_maximum_frame_latency = 1;
+        // One picture on the glass, one on its way, one to draw into. With fewer, drawing
+        // waits for the display, and with three screens it waits for each in turn.
+        config.desired_maximum_frame_latency = 2;
         config.present_mode = PresentMode::AutoVsync;
         self.screens.push(Screen { window, surface, config, place, running: None, occluded: false, covered: false });
         Ok(())
@@ -357,7 +368,8 @@ impl Player {
             if now < r.next && !r.fresh {
                 continue;
             }
-            r.next = (r.next + step).max(now);
+            // Never more than one step ahead, however many extra frames were drawn.
+            r.next = (r.next + step).clamp(now, now + step);
             let dt = (now - r.last).as_secs_f32().min(0.1);
             r.last = now;
             r.clock = (r.clock + dt) % 4096.0;
@@ -448,7 +460,19 @@ impl ApplicationHandler for Player {
         let ours = self.screens.iter_mut().find(|s| s.window.id() == id);
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(_) => self.fit(),
+            // Only the preview has a window that a person can move and resize.
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) if self.preview => {
+                let mut resized = false;
+                if let Some(s) = ours {
+                    let size = s.window.inner_size().into();
+                    resized = std::mem::replace(&mut s.place.size, size) != size;
+                    s.place.position = s.window.inner_position().map_or((0, 0), Into::into);
+                    s.place.scale = s.window.scale_factor();
+                }
+                if resized {
+                    self.fit();
+                }
+            }
             WindowEvent::Occluded(hidden) => {
                 if let Some(s) = ours {
                     s.occluded = hidden;

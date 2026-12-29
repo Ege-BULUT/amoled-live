@@ -186,7 +186,8 @@ const files = w => {
   if (!packages.has(id)) {
     packages.set(id, fetch(`p/${id}.amoled`).then(async r => {
       if (!r.ok) throw new Error(await r.text());
-      return unpack(await r.arrayBuffer(), state.installed.has(id) ? null : w.sha256);
+      // The apps check a package against the signed index themselves, before the page gets it.
+      return unpack(await r.arrayBuffer(), state.app || state.installed.has(id) ? null : w.sha256);
     }));
     packages.get(id).catch(() => packages.delete(id));
   }

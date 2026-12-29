@@ -64,6 +64,12 @@ abstract class SiteAssets : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val key: RegularFileProperty
 
+    /** A signed gallery to ship inside the app: ./gradlew assembleRelease -Pbundle=../dist */
+    @get:Optional
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val gallery: DirectoryProperty
+
     @get:OutputDirectory
     abstract val out: DirectoryProperty
 
@@ -76,6 +82,7 @@ abstract class SiteAssets : DefaultTask() {
             from(site)
             from(key)
             into(out)
+            if (gallery.isPresent) from(gallery) { into("gallery") }
         }
     }
 }
@@ -83,5 +90,6 @@ abstract class SiteAssets : DefaultTask() {
 val siteAssets = tasks.register<SiteAssets>("siteAssets") {
     site = rootDir.resolve("../site")
     key = rootDir.resolve("../player/runtime/trusted.pub")
+    providers.gradleProperty("bundle").orNull?.let { gallery = rootDir.resolve(it) }
 }
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(siteAssets, SiteAssets::out) }

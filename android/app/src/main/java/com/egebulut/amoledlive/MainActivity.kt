@@ -20,6 +20,8 @@ import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** The first one that can unpack a wallpaper (DecompressionStream, deflate-raw). */
+private const val OLDEST_WEBVIEW = 103
 private const val HOST = "amoled.localhost"
 private const val POLICY =
     "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
@@ -40,8 +42,14 @@ class MainActivity : Activity() {
         library = Library.of(this)
         wasActive = library.isActive()
         val view = try {
-            WebView(this)
+            WebView(this).takeIf { v ->
+                val version = Regex("Chrome/(\\d+)").find(v.settings.userAgentString)?.groupValues?.get(1)?.toInt()
+                version == null || version >= OLDEST_WEBVIEW
+            }
         } catch (_: RuntimeException) {
+            null
+        }
+        if (view == null) {
             setContentView(TextView(this).apply { setText(R.string.no_webview); setPadding(64, 200, 64, 64) })
             return
         }

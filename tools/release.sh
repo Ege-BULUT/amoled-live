@@ -88,7 +88,12 @@ CONTROL
     ;;
   android)
     : "${AMOLED_ANDROID_KEYSTORE:?no signing key: phones refuse an app without one}"
-    (cd android && ./gradlew --console=plain -q testDebugUnitTest assembleRelease)
+    # With a signed gallery at hand, the app carries it and works before its first connection.
+    bundle=
+    if [ ! -e dist/index.sig ]; then echo "no signed dist/: this app reads the gallery from the internet only" >&2
+    elif [ -n "$(find wallpapers -newer dist/index.json)" ]; then echo "dist/ is older than wallpapers/: run amoled index and tools/sign.js again" >&2; exit 1
+    else bundle=-Pbundle=../dist; fi
+    (cd android && ./gradlew --console=plain -q testDebugUnitTest assembleRelease $bundle)
     cp android/app/build/outputs/apk/release/app-release.apk "out/$name-android.apk"
     ;;
   *) echo "usage: tools/release.sh mac|windows|linux|android"; exit 1 ;;
