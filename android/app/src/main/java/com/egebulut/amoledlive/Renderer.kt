@@ -27,7 +27,7 @@ class Touch {
 }
 
 /** Draws one wallpaper with OpenGL ES 3. A port of site/engine.js; every call needs the GL thread. */
-class Renderer(assets: AssetManager, private val files: Files, val manifest: Manifest) {
+class Renderer(assets: AssetManager, private val files: Files, val manifest: Manifest, largest: Int = 2048) {
     private class Target(val w: Int, val h: Int, val texture: Int, val frame: Int)
 
     private class Media(val w: Int, val h: Int, val count: Int, val fps: Int, private val frames: ByteBuffer) {
@@ -66,7 +66,7 @@ class Renderer(assets: AssetManager, private val files: Files, val manifest: Man
         lines.forEach { line -> for (x in 0 until columns) codes.put((line.getOrNull(x) ?: ' ').code.toByte()) }
         art = texture(columns, lines.size, GL_NEAREST, GL_R8, GL_RED, GL_UNSIGNED_BYTE, codes.rewound())
 
-        val images = (0..3).mapNotNull { files["layer$it.png"] }.map { decodeLayer(it) }
+        val images = (0..3).mapNotNull { files["layer$it.png"] }.map { decodeLayer(it, largest) }
         layers = images.size
         media = files["media.bin"]?.let(::decodeMedia)
         picture = when {
@@ -277,10 +277,10 @@ class Renderer(assets: AssetManager, private val files: Files, val manifest: Man
         return Pixels(bitmap.width, bitmap.height, bytes.rewound()).also { bitmap.recycle() }
     }
 
-    private fun decodeLayer(png: ByteArray): Pixels {
+    private fun decodeLayer(png: ByteArray, limit: Int): Pixels {
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(png, 0, png.size, size)
-        require(size.outWidth in 1..2048 && size.outHeight in 1..2048) { "layers: at most 2048 x 2048" }
+        require(size.outWidth in 1..limit && size.outHeight in 1..limit) { "a picture is at most $limit x $limit" }
         return pixels(requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size, raw())) { "a layer is not a PNG" })
     }
 

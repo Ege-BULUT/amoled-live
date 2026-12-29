@@ -19,6 +19,13 @@ const tr = {
   remixHint: 'Slider’ların şu anki hali remixinin başlangıç ayarı olur.', remixDone: '{0} kitaplığında.',
   make: 'Görselden yap', makeTitle: 'Resim, GIF veya videodan ASCII', file: 'Dosya', wallpaperName: 'Adı', working: 'Çevriliyor…',
   makeHint: 'En çok 12 saniye alınır. ASCII boyutu, kontrast ve renk sonradan slider’larla değişir.', like: 'Beğen (GitHub)',
+  pickFirst: 'Önce Keşfet’ten bir duvar kağıdı yükle.', home: 'Ana ekran', lock: 'Kilit ekranı',
+  toBoth: 'Seçtiğin duvar kağıdı iki ekrana da gider. Yalnızca biri için ona dokun.', toHome: 'Seçtiğin duvar kağıdı ana ekrana gider.', toLock: 'Seçtiğin duvar kağıdı kilit ekranına gider. Ana ekranda kendi resmin kalabilir.',
+  bothScreens: 'İki ekran', ownPicture: 'Kendi resmim', putBack: 'Eski duvar kağıdıma dön', isBack: 'Eski duvar kağıdın geri geldi.', backUp: 'Duvar kağıdımı yedekle',
+  backupTitle: 'Önce kendi duvar kağıdını yedekle', backupWhy: 'Canlı duvar kağıdı onun yerine geçer ve Android eskisini saklamaz. Yedeklersen tek dokunuşla geri gelir.',
+  backupAccess: 'Android, duvar kağıdını okumak için “Tüm dosyalara erişim” iznini şart koşuyor. Yedekten sonra bu izni kapatabilirsin.',
+  backupDo: 'Yedekle', backupPick: 'Resmi kendim seçeyim', backupSkip: 'Yedeklemeden devam et', backupDone: 'Yedek hazır', backupLook: 'Doğru resimler bunlar mı? Bir kopyası da galerinde, “amoled-live” albümünde.', goOn: 'Devam et',
+  backupNone: 'Android bu ekran için resim vermedi. Geri dönünce telefonun kendi duvar kağıdı gelir.', backupLive: 'Şu an {0} adlı canlı duvar kağıdını kullanıyorsun. O bir resim olmadığı için yedeklenemez, geri dönmek için onu yeniden seçmen gerekir.', sameAsHome: 'Geri dönünce kilit ekranında da bu resim olur.',
   failed: 'Olmadı: {0}', local: 'yalnızca bu cihazda', previewFailed: 'Önizleme çalışmadı: {0}',
 };
 const en = {
@@ -42,6 +49,13 @@ const en = {
   remixHint: 'The sliders as they are now become its starting settings.', remixDone: '{0} is in your library.',
   make: 'Make from a picture', makeTitle: 'ASCII from an image, GIF or video', file: 'File', wallpaperName: 'Name', working: 'Converting…',
   makeHint: 'Uses up to 12 seconds. ASCII size, contrast and colour stay adjustable with the sliders.', like: 'Like (GitHub)',
+  pickFirst: 'Install a wallpaper from Discover first.', home: 'Home screen', lock: 'Lock screen',
+  toBoth: 'The wallpaper you pick goes to both screens. Tap one to change only that one.', toHome: 'The wallpaper you pick goes to the home screen.', toLock: 'The wallpaper you pick goes to the lock screen. Your home screen can keep your own picture.',
+  bothScreens: 'Both screens', ownPicture: 'My own picture', putBack: 'Put my old wallpaper back', isBack: 'Your old wallpaper is back.', backUp: 'Back up my wallpaper',
+  backupTitle: 'Back up your own wallpaper first', backupWhy: 'A live wallpaper takes its place, and Android does not keep the old one. With a backup, one tap brings it back.',
+  backupAccess: 'Android lets an app read your wallpaper only with “All files access”. You can turn it off again after the backup.',
+  backupDo: 'Back up', backupPick: 'Let me pick the picture', backupSkip: 'Continue without a backup', backupDone: 'The backup is ready', backupLook: 'Are these the right pictures? A copy is also in your photo gallery, in the album “amoled-live”.', goOn: 'Continue',
+  backupNone: 'Android gave no picture for this screen. Going back shows the wallpaper your phone came with.', backupLive: 'You are using a live wallpaper called {0}. It is not a picture and cannot be backed up. To go back, choose it again.', sameAsHome: 'Going back shows this picture on the lock screen too.',
   failed: 'That did not work: {0}', local: 'only on this device', previewFailed: 'The preview did not run: {0}',
 };
 export const language = navigator.language.startsWith('tr') ? 'tr' : 'en';

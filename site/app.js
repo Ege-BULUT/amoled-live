@@ -19,7 +19,7 @@ function h(tag, props = {}, ...children) {
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const state = {
   app: false, tab: 'discover', gallery: [], installed: new Map(), favorites: new Set(), saved: {}, applied: null, enabled: false,
-  screens: [], target: null, span: false,
+  screens: [], target: null, span: false, backup: null,
   marks: new Map(), sort: 'hot', period: 'week', query: '', meaning: null, selected: null, problem: null, loading: true,
 };
 
@@ -37,7 +37,7 @@ async function refresh() {
     // Sliders moved on a wallpaper that is not installed exist only here.
     const tried = Object.entries(state.saved).filter(([id]) => !state.installed.has(id));
     Object.assign(state, { saved: { ...s.saved, ...Object.fromEntries(tried) }, applied: s.applied, enabled: s.enabled, autostart: s.autostart });
-    Object.assign(state, { screens: s.screens ?? [], span: !!s.span });
+    Object.assign(state, { screens: s.screens ?? [], span: !!s.span, backup: s.backup ?? null });
     if (!state.screens.some(x => x.name === state.target)) state.target = null;
     // Android starts its own wallpapers, so it reports no such setting.
     $('login').hidden = s.autostart === undefined;
@@ -150,27 +150,44 @@ function renderWall() {
 function screensBar() {
   const edge = (i, pick) => pick(...state.screens.map(s => s.rect[i] + (i > 1 ? s.rect[i - 2] : 0)));
   const [left, top, right, bottom] = [edge(0, Math.min), edge(1, Math.min), edge(2, Math.max), edge(3, Math.max)];
-  const zoom = Math.min(84 / (bottom - top), 380 / (right - left));
+  const zoom = Math.min((state.backup ? 128 : 84) / (bottom - top), 380 / (right - left));
   const [width, height] = [(right - left) * zoom, (bottom - top) * zoom];
   const cover = Math.max(width / 16, height / 9);
   const map = h('div', { className: 'map', style: `width:${width}px;height:${height}px` }, ...state.screens.map((s, i) => {
     const [x, y, w, hh] = [(s.rect[0] - left) * zoom, (s.rect[1] - top) * zoom, s.rect[2] * zoom, s.rect[3] * zoom];
+    // A phone screen without a wallpaper from here shows the person's own picture.
+    const own = state.backup && (!s.on || !state.enabled || (s.own ?? state.applied ?? '*') === '*');
     const shown = state.enabled && (s.own ?? state.applied), wide = state.span && !s.own;
-    const picture = shown ? `background-image:url("t/${shown}.jpg");` + (wide
+    const picture = own ? (state.backup.home ? `background-image:url("b/${s.name === 'lock' && state.backup.lock ? 'lock' : 'home'}");` : '')
+      : shown ? `background-image:url("t/${shown}.jpg");` + (wide
       ? `background-size:${16 * cover}px ${9 * cover}px;background-position:${(width - 16 * cover) / 2 - x}px ${(height - 9 * cover) / 2 - y}px;` : '') : '';
     return h('button', {
-      type: 'button', 'aria-pressed': String(state.target === s.name), 'aria-label': `${t('screen', i + 1)}, ${s.size.join(' × ')}`, title: s.size.join(' × '),
+      type: 'button', 'aria-pressed': String(state.target === s.name), 'aria-label': state.backup ? t(s.name) : `${t('screen', i + 1)}, ${s.size.join(' × ')}`, title: s.size.join(' × '),
       style: `left:${x}px;top:${y}px;width:${w}px;height:${hh}px;${picture}`,
       onclick: () => { state.target = state.target === s.name ? null : s.name; render(); renderPanel(); },
-    }, h('b', {}, String(i + 1)));
+    }, h('b', {}, state.backup ? t(s.name) : String(i + 1)));
   }));
   const target = state.screens.find(s => s.name === state.target);
+  if (state.backup) return phoneBar(map, target);
   return h('div', { className: 'screens' }, map, h('div', {},
     h('p', {}, target ? t('toScreen', state.screens.indexOf(target) + 1) : t('toAll')),
     target ? h('p', {},
       h('button', { type: 'button', className: 'link soft', onclick: () => { state.target = null; render(); renderPanel(); } }, t('allScreens')),
       target.own && h('button', { type: 'button', className: 'link soft', onclick: () => update(() => api('follow', { screen: target.name })) }, t('follow')))
       : h('label', { className: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: state.span, onchange: e => update(() => api('span', { on: e.target.checked })) }), t('span'))));
+}
+
+// The phone's two screens, and the way back to the person's own wallpaper.
+function phoneBar(map, target) {
+  const link = (label, onclick) => h('button', { type: 'button', className: 'link soft', onclick }, t(label));
+  const { saved } = state.backup, ours = state.screens.some(s => s.on);
+  return h('div', { className: 'screens phone' }, map, h('div', {},
+    h('p', {}, t(target ? (target.name === 'home' ? 'toHome' : 'toLock') : 'toBoth')),
+    h('p', {},
+      target && link('bothScreens', () => { state.target = null; render(); renderPanel(); }),
+      target?.on && state.backup.home && target.own !== '*' && link('ownPicture', () => update(() => api('follow', { screen: target.name, picture: true }))),
+      target?.own && state.applied && link('follow', () => update(() => api('follow', { screen: target.name }))),
+      saved && ours ? link('putBack', putBack) : !saved && !ours && link('backUp', () => keepOld(false)))));
 }
 
 function render() {
@@ -313,7 +330,53 @@ async function update(work) {
   renderPanel();
   return done !== null;
 }
-const apply = id => update(() => api('apply', { id, ...(state.target && { screen: state.target }) }));
+async function apply(id) {
+  if (state.backup && !state.backup.fresh && !await keepOld(true)) return refresh();
+  return update(() => api('apply', { id, ...(state.target && { screen: state.target }) }));
+}
+async function power(on) {
+  const newest = () => [...state.installed.values()].sort((a, b) => b.installed - a.installed)[0]?.manifest.id;
+  if (on && !state.applied && !state.screens.some(s => s.own)) {
+    const id = state.installed.has(state.selected) ? state.selected : newest();
+    if (id) return apply(id);
+    toast(t('pickFirst'));
+    return refresh();
+  }
+  if (!on && state.backup?.saved) return putBack();
+  if (on && state.backup && !state.backup.fresh && !await keepOld(true)) return refresh();
+  return update(() => api('enabled', { on }));
+}
+async function putBack() {
+  if (await update(() => api('putback'))) toast(t('isBack'));
+}
+
+// Android forgets the old wallpaper, so offer a copy first. True: go on, false: the person changed their mind.
+let looksAgain; // runs when the person comes back from Android's own screens
+function keepOld(next) {
+  const dialog = $('dialog');
+  return new Promise(done => {
+    const end = answer => { looksAgain = null; dialog.onclose = null; dialog.close(); done(answer); };
+    const button = (label, onclick, className = '') => h('button', { type: 'button', className, onclick }, t(label));
+    const ready = () => {
+      const { home, lock, live } = state.backup;
+      dialog.replaceChildren(h('form', {}, h('h2', {}, t('backupDone')),
+        home || lock ? h('div', { className: 'kept' }, ...['home', 'lock'].filter(s => state.backup[s]).map(s =>
+          h('figure', {}, h('img', { src: `b/${s}?${Date.now()}`, alt: '' }), h('figcaption', {}, t(s))))) : null,
+        live ? h('p', {}, t('backupLive', live)) : h('p', { className: 'soft' }, t(home ? 'backupLook' : 'backupNone')),
+        home && !lock ? h('p', { className: 'soft' }, t('sameAsHome')) : null,
+        h('div', { className: 'actions' }, button(next ? 'goOn' : 'close', () => end(true), 'main'), button('backupPick', pick))));
+    };
+    const took = async () => { await refresh(); if (state.backup.fresh) { looksAgain = null; render(); ready(); } };
+    const take = async () => { looksAgain = async () => { if (state.backup.allowed) await take(); }; if (await attempt(() => api('backup'))) await took(); };
+    const pick = () => { looksAgain = took; attempt(() => api('pick')); };
+    dialog.replaceChildren(h('form', {}, h('h2', {}, t('backupTitle')), h('p', {}, t('backupWhy')),
+      state.backup.allowed ? null : h('p', { className: 'soft' }, t('backupAccess')),
+      h('div', { className: 'choices' }, button('backupDo', take, 'main'), button('backupPick', pick),
+        next && button('backupSkip', () => end(true)), button('cancel', () => end(false)))));
+    dialog.onclose = () => { looksAgain = null; done(false); };
+    dialog.showModal();
+  });
+}
 const install = id => update(async () => {
   await api('install', { id });
   packages.delete(id);
@@ -493,7 +556,7 @@ $('show-filters').onclick = () => $('filters').classList.toggle('open');
 $('power').querySelector('span').textContent = t('power');
 $('login').querySelector('span').textContent = t('login');
 $('login').querySelector('input').onchange = e => update(() => api('autostart', { on: e.target.checked }));
-$('power').querySelector('input').onchange = e => update(() => api('enabled', { on: e.target.checked }));
+$('power').querySelector('input').onchange = e => power(e.target.checked);
 const options = (box, label, names, value, pick) => {
   box.ariaLabel = label;
   box.replaceChildren(...names.map(n => h('option', { value: n, selected: n === value }, t(n))));
@@ -546,9 +609,13 @@ render();
 const start = state.selected ?? results().first[0]?.manifest.id;
 if (start && !narrow.matches) select(start);
 // Monitors come and go while the window is in the background.
-addEventListener('focus', async () => {
+async function again() {
   if (!state.app) return;
   const before = JSON.stringify([state.screens, state.applied, state.enabled]);
   await refresh().catch(() => {});
   if (JSON.stringify([state.screens, state.applied, state.enabled]) !== before) { render(); renderPanel(); }
-});
+  await looksAgain?.();
+}
+addEventListener('focus', again);
+// Android needs a moment before it reports the wallpaper that was just set.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { again(); setTimeout(again, 1500); } });

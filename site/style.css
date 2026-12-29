@@ -73,6 +73,10 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 214px minma
 .map button:hover { border-color: #fff; }
 .map button[aria-pressed=true] { border-color: #fff; box-shadow: 0 0 0 2px #fff; z-index: 1; }
 .map b { position: absolute; left: 0; bottom: 0; padding: 0 6px; background: #000; font-size: 13px; }
+.phone .map { margin: 0 12px; }
+.phone .map button { border-radius: 8px; }
+.phone .map b { left: 50%; bottom: auto; top: calc(100% + 7px); transform: translateX(-50%); padding: 0; white-space: nowrap; font-weight: 600; }
+.phone p:last-child { flex-wrap: wrap; gap: 4px 18px; }
 .empty { color: var(--soft); font-size: 16px; max-width: 40ch; margin: 12vh auto; text-align: center; }
 
 #panel { width: 372px; border-left: 1px solid var(--line); padding: 20px 20px 40px; }
@@ -108,6 +112,10 @@ dialog { background: #111; color: inherit; border: 1px solid #3a3a3a; border-rad
 dialog::backdrop { background: #000c; }
 dialog form { display: grid; gap: 14px; }
 dialog label { display: grid; gap: 5px; font-weight: 600; }
+.choices { display: grid; gap: 8px; }
+.kept { display: flex; gap: 12px; }
+.kept figure { margin: 0; flex: 1; max-width: 140px; }
+.kept img { width: 100%; aspect-ratio: 9 / 19; object-fit: cover; border-radius: 6px; }
 dialog p { margin: 0; }
 
 @media (max-width: 1100px) {
@@ -125,5 +133,7 @@ dialog p { margin: 0; }
   .mark { padding: 10px 6px 10px 0; }
   .close { display: grid; place-items: center; position: sticky; top: 0; z-index: 1; margin: -8px -8px 8px auto; width: 44px; height: 44px; border: 0; background: #000; font-size: 28px; }
   .screens { flex-direction: column; align-items: flex-start; position: static; }
+  .screens.phone { flex-direction: row; padding-bottom: 40px; }
+  .phone .link { padding: 8px 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

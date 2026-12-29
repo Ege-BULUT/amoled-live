@@ -1,11 +1,20 @@
 package com.egebulut.amoledlive
 
+import android.app.KeyguardManager
+import android.app.WallpaperManager.FLAG_LOCK
+import android.app.WallpaperManager.FLAG_SYSTEM
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Point
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES30
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -36,8 +45,11 @@ class LiveWallpaper : WallpaperService() {
         private val frame = Runnable { glFrame() }
 
         private var egl: Egl? = null
-        private var renderer: Renderer? = null
+
+        /** By wallpaper and file time. One that failed stays here as null, so it is not tried on every frame. */
+        private val ready = HashMap<Pair<String, Long>, Renderer?>()
         private var shown: Pair<String, Long>? = null
+        private val renderer get() = ready[shown]
         private var visible = false
         private var last = 0L
         private var due = 0L
@@ -46,10 +58,49 @@ class LiveWallpaper : WallpaperService() {
         private var saverChecked = 0L
         private val touch = Touch()
 
+        /** One engine often serves both screens, so it has to notice when the phone is unlocked. */
+        private var locked = false
+        private val lockChanged = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = lock(intent.action == Intent.ACTION_SCREEN_OFF)
+        }
+
+        private fun lock(now: Boolean) {
+            gl.post {
+                if (locked == now) return@post
+                locked = now
+                if (library.shown("home") != library.shown("lock")) glReload()
+            }
+        }
+
+        private fun fileOf(id: String?) = when {
+            id == null || id == Library.PICTURE -> null
+            id.startsWith(Library.PICTURE) -> library.keeper.file(id.drop(1))
+            else -> library.packageFile(id)
+        }
+
+        /** What this engine shows now, and what it shows after the phone is locked or unlocked. */
+        private fun wanted(): List<Pair<String, Long>?> {
+            val flags = if (Build.VERSION.SDK_INT >= 34) wallpaperFlags else 0
+            val ids = if (isPreview) listOf(library.latest ?: library.shown("home"))
+            else listOf(library.shown(screenOf(flags, locked)), library.shown(screenOf(flags, !locked)))
+            return ids.distinct().map { id -> fileOf(id)?.takeIf { it.exists() }?.let { id!! to it.lastModified() } }
+        }
+
+        /** The unlock animation starts here, before Android says that the phone is unlocked. */
+        override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: Bundle?, resultRequested: Boolean): Bundle? {
+            if (action == "android.wallpaper.keyguardgoingaway") lock(false)
+            return super.onCommand(action, x, y, z, extras, resultRequested)
+        }
+
+        override fun onWallpaperFlagsChanged(which: Int) {
+            gl.post { glReload() }
+        }
+
         override fun onCreate(holder: SurfaceHolder) {
             super.onCreate(holder)
             setTouchEventsEnabled(true)
             library.listeners += changed
+            registerReceiver(lockChanged, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) })
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -57,7 +108,7 @@ class LiveWallpaper : WallpaperService() {
             gl.post {
                 try {
                     (egl ?: Egl().also { egl = it }).attach(surface)
-                    renderer?.resize(width, height)
+                    ready.values.forEach { it?.resize(width, height) }
                     size = Point(width, height)
                     glReload()
                 } catch (e: RuntimeException) {
@@ -80,6 +131,7 @@ class LiveWallpaper : WallpaperService() {
         }
 
         override fun onVisibilityChanged(now: Boolean) {
+            if (now) lock(getSystemService(KeyguardManager::class.java).isKeyguardLocked)
             gl.post {
                 visible = now
                 last = SystemClock.uptimeMillis()
@@ -91,11 +143,12 @@ class LiveWallpaper : WallpaperService() {
 
         override fun onDestroy() {
             library.listeners -= changed
+            unregisterReceiver(lockChanged)
             gl.post {
                 gl.removeCallbacks(frame)
                 egl?.free()
                 egl = null
-                renderer = null
+                ready.clear()
                 thread.quitSafely()
             }
             super.onDestroy()
@@ -125,37 +178,42 @@ class LiveWallpaper : WallpaperService() {
 
         private fun glStop(why: String, e: Exception? = null) {
             Log.e(TAG, "${shown?.first}: $why", e)
-            renderer?.free()
-            renderer = null
+            shown?.let { ready.put(it, null)?.free() }
             egl?.black()
         }
 
         /** Match the library: another wallpaper, new slider values, or nothing at all. */
         private fun glReload() {
             val egl = egl?.takeIf { it.ready } ?: return
-            val id = library.applied
-            try {
-                val key = id?.let { it to library.packageFile(it).lastModified() }
-                if (key != shown) {
-                    renderer?.free()
-                    renderer = null
-                    slow = 0
-                    shown = key
-                    if (id != null) {
-                        val files = library.load(id)
-                        renderer = Renderer(assets, files, Manifest.of(files)).apply { resize(size.x, size.y) }
-                    }
-                }
-                val saved = id?.let(library::saved)
-                renderer?.set(saved?.optJSONObject("params") ?: org.json.JSONObject(), saved?.optInt("rows")?.takeIf { it > 0 })
-                if (renderer == null) egl.black()
-            } catch (e: Exception) {
-                glStop("cannot load", e)
-            }
+            val keys = wanted()
+            for (old in ready.keys - keys.toSet()) ready.remove(old)?.free()
+            if (keys[0] != shown) slow = 0
+            shown = keys[0]
+            glLoad(keys[0])
+            if (renderer == null) egl.black()
+            // Loaded ahead, so that unlocking the phone does not have to wait for it.
+            gl.post { if (this.egl?.ready == true && wanted() == keys) keys.drop(1).forEach(::glLoad) }
             gl.removeCallbacks(frame)
             last = SystemClock.uptimeMillis()
             due = last
             glFrame()
+        }
+
+        private fun glLoad(key: Pair<String, Long>?) {
+            val id = key?.first ?: return
+            val mine = id.startsWith(Library.PICTURE)
+            try {
+                if (key !in ready) {
+                    ready[key] = null
+                    val files = if (mine) ownPicture(fileOf(id)!!.readBytes()) else library.load(id)
+                    ready[key] = Renderer(assets, files, Manifest.of(files), if (mine) 8192 else 2048).apply { resize(size.x, size.y) }
+                }
+                val saved = library.saved(id)
+                ready[key]?.set(saved.optJSONObject("params") ?: org.json.JSONObject(), saved.optInt("rows").takeIf { it > 0 })
+            } catch (e: Exception) {
+                Log.e(TAG, "$id: cannot load", e)
+                ready.put(key, null)?.free()
+            }
         }
 
         private fun glFrame() {
@@ -177,14 +235,38 @@ class LiveWallpaper : WallpaperService() {
             }
             slow = if (SystemClock.uptimeMillis() - now > SLOW_MS) slow + 1 else 0
             if (slow > 8) return glStop("too heavy for this GPU")
-            // Switched off: the last frame stays and nothing runs.
-            if (!library.enabled) return
+            // Switched off, or a still picture: the last frame stays and nothing runs.
+            if (!library.enabled || shown?.first?.startsWith(Library.PICTURE) == true) return
             val fps = if (saver) min(renderer.manifest.fps, SAVER_FPS) else renderer.manifest.fps
             due = max(due + 1000 / fps, SystemClock.uptimeMillis())
             gl.postAtTime(frame, due)
         }
     }
 }
+
+/** Which screen an engine draws. From Android 14 the lock screen can have an engine of its own. */
+fun screenOf(flags: Int, locked: Boolean) = when (flags) {
+    FLAG_SYSTEM -> "home"
+    FLAG_LOCK -> "lock"
+    else -> if (locked) "lock" else "home"
+}
+
+/** The person's own picture as a wallpaper that never moves: it fills the screen, cut at the edges. */
+private fun ownPicture(bytes: ByteArray): Files = mapOf(
+    "wallpaper.json" to """{"format":1,"id":"own-picture","scale":1}""".toByteArray(),
+    "layer0.png" to bytes,
+    "gles/pixels" to """#version 300 es
+        precision highp float;
+        layout(std140) uniform Host { vec4 size; };
+        uniform highp sampler2D _group_0_binding_4_fs;
+        out vec4 color;
+        void main() {
+            vec2 picture = vec2(textureSize(_group_0_binding_4_fs, 0));
+            vec2 fit = picture * max(size.x / picture.x, size.y / picture.y);
+            vec2 at = (gl_FragCoord.xy - 0.5 * size.xy) / fit;
+            color = vec4(texture(_group_0_binding_4_fs, vec2(0.5 + at.x, 0.5 - at.y)).rgb, 1.0);
+        }""".toByteArray(),
+)
 
 /** An OpenGL ES 3 context that outlives the surfaces Android hands out. */
 private class Egl {

@@ -174,7 +174,7 @@ amoled publish              send it to the gallery
 | macOS | Used every day in development |
 | Windows | Built and tested by machines only, not yet tried on a real desktop |
 | Linux | X11 only. Built and tested by machines only, not yet tried on a real desktop |
-| Android | Works on an emulator with Android 16, not yet tried on a real phone |
+| Android | Tested on an emulator with Android 16. On a real phone it installs and opens; setting the wallpaper there is not confirmed yet |
 
 Sending a remix without a GitHub account is built but not switched on yet. Please
 [open an issue](https://github.com/Ege-BULUT/amoled-live/issues) when something does not work on your computer.

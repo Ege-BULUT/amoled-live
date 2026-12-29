@@ -24,8 +24,10 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
       const name = p.slice(4), d = JSON.parse(u.searchParams.get('d')); if (name !== 'state') calls.push([name, d]);
       if (name === 'state') return r.fulfill({ json: store });
       if (name === 'install') store.installed.push({ manifest: index.wallpapers.find(w => w.manifest.id === d.id).manifest, installed: 1 });
-      if (name === 'apply') { store.enabled = true; if (d.screen) own(d.screen, d.id); else { store.applied = d.id; store.screens.forEach(x => { x.own = null; }); } }
+      if (name === 'apply') { store.enabled = true; store.screens.forEach(x => { x.on = true; }); if (d.screen) own(d.screen, d.id); else { store.applied = d.id; store.screens.forEach(x => { x.own = null; }); } }
       if (name === 'follow') own(d.screen, null);
+      if (name === 'backup') Object.assign(store.backup, { saved: true, fresh: true, home: true });
+      if (name === 'putback') { store.enabled = false; store.screens.forEach(x => { x.on = false; }); }
       if (name === 'span') store.span = d.on;
       if (name === 'remix') return r.fulfill({ status: 400, body: 'that name is taken' });
       if (name === 'favorite') store.favorites = store.favorites.filter(f => f !== d.id).concat(d.on ? [d.id] : []);
@@ -34,6 +36,7 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
       if (name === 'tune') store.saved[d.id] = { params: d.params, rows: d.rows };
       return r.fulfill({ json: { ok: true } });
     }
+    if (p.startsWith('b/')) return r.fulfill({ path: 'dist/t/perigee.jpg' });
     if (p === 'index.json' && delay) await new Promise(r => setTimeout(r, delay));
     const f = read(p);
     return f ? r.fulfill({ body: fs.readFileSync(f), contentType: types[p.split('.').pop()] ?? 'application/octet-stream' }) : r.fulfill({ status: 404, body: 'nope' });
@@ -161,6 +164,32 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   await tile('visor').click(); await page.waitForTimeout(400); await shot('phone');
   await page.locator('.close').click();
   check('the panel closes on a phone', !await page.locator('#panel').isVisible());
+
+  // --- the phone's own two screens, and a copy of the old wallpaper before it is replaced
+  store.screens = ['home', 'lock'].map((name, i) => ({ name, rect: [i * 600, 0, 400, 860], size: [400, 860], own: null, on: false }));
+  store.backup = { allowed: true, saved: false, fresh: false, home: false, lock: false, live: '' };
+  Object.assign(store, { applied: null, enabled: false });
+  const kept = store.installed; store.installed = [];
+  await reopen();
+  const flip = async () => { await page.locator('#power input').click(); await page.waitForTimeout(400); };
+  await flip();
+  check('the switch says why it cannot turn on', await page.locator('#toast').isVisible() && !await page.locator('#power input').isChecked());
+  store.installed = kept; await reopen(); calls.length = 0;
+  await flip();
+  check('a backup is offered before anything changes', await page.locator('dialog h2').isVisible() && !calls.length);
+  await page.locator('dialog button', { hasText: 'Vazgeç' }).click(); await page.waitForTimeout(300);
+  check('cancelling changes nothing', !calls.length && !await page.locator('#power input').isChecked());
+  await flip();
+  await page.locator('dialog .main').click(); await page.waitForTimeout(400);
+  check('the saved pictures are shown', await count('.kept img') === 1); await shot('phone-backup');
+  await page.locator('dialog .main').click(); await page.waitForTimeout(400);
+  check('the switch turns on with the newest wallpaper', calls.map(c => c[0]).join() === 'backup,apply' && await page.locator('#power input').isChecked());
+  await page.locator('.map button').nth(1).click();
+  await tile('visor').click(); await page.waitForTimeout(300);
+  check('a wallpaper for the lock screen only', store.screens[1].own === 'visor' && !store.screens[0].own);
+  await page.locator('.close').click(); await shot('phone-lock');
+  await flip();
+  check('switching off brings the old wallpaper back', calls.at(-1)[0] === 'putback' && !await page.locator('#power input').isChecked());
 
   check('no errors in the console', !log.filter(l => !/context|WebGL|400/i.test(l)).length);
   if (log.length) console.log(log);

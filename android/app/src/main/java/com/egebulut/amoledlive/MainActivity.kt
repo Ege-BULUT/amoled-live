@@ -6,9 +6,11 @@ import android.app.WallpaperManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowInsets
 import android.webkit.ServiceWorkerController
 import android.webkit.WebResourceRequest
@@ -19,9 +21,11 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 /** The first one that can unpack a wallpaper (DecompressionStream, deflate-raw). */
 private const val OLDEST_WEBVIEW = 103
+private const val PICK = 1
 private const val HOST = "amoled.localhost"
 private const val POLICY =
     "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
@@ -34,13 +38,11 @@ private const val POLICY =
 class MainActivity : Activity() {
     private lateinit var library: Library
     private var page: WebView? = null
-    private var wasActive = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         library = Library.of(this)
-        wasActive = library.isActive()
         val view = try {
             WebView(this).takeIf { v ->
                 val version = Regex("Chrome/(\\d+)").find(v.settings.userAgentString)?.groupValues?.get(1)?.toInt()
@@ -79,10 +81,6 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         page?.onResume()
-        // Back from Android's own wallpaper screen: the switch and the labels may have changed.
-        val active = library.isActive()
-        if (active != wasActive) page?.reload()
-        wasActive = active
     }
 
     override fun onPause() {
@@ -122,6 +120,7 @@ class MainActivity : Activity() {
         if (path.startsWith("api/")) return "application/json" to api(path.drop(4), input()).toString().toByteArray()
         if (path == "index.json") return "application/json" to library.index()
         val folder = path.substringBefore('/', "")
+        if (path == "b/home" || path == "b/lock") return "image/*" to library.keeper.file(path.drop(2)).readBytes()
         if (folder.isEmpty()) return typeOf(path) to assets.open(path).use { it.readBytes() }
         val id = path.substringAfter('/').substringBeforeLast('.')
         require(Manifest.isSlug(id)) { "not found" }
@@ -143,12 +142,31 @@ class MainActivity : Activity() {
 
     /** The same requests as `api` in player/src/app.rs. */
     private fun api(name: String, input: JSONObject): JSONObject {
-        if (name == "state") return library.state()
-        if (name == "enabled") {
-            val on = input.optBoolean("on")
-            library.edit { it.put("enabled", on) }
-            if (on && library.applied != null) showWallpaper()
-            return done()
+        val screen = input.optString("screen").ifEmpty { null }
+        when (name) {
+            "state" -> return library.state()
+            "enabled" -> {
+                val on = input.optBoolean("on")
+                library.edit { it.put("enabled", on) }
+                if (on) showWallpaper(null)
+                return done()
+            }
+            "follow" -> {
+                library.edit { library.setOwn(it, requireNotNull(screen), if (input.optBoolean("picture")) Library.PICTURE else null) }
+                return done()
+            }
+            "backup" -> {
+                if (library.keeper.allowed()) library.keeper.take() else askToRead()
+                return done()
+            }
+            "pick" -> {
+                runOnUiThread { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), PICK) }
+                return done()
+            }
+            "putback" -> {
+                library.keeper.restore()
+                return done()
+            }
         }
         val id = input.optString("id")
         require(Manifest.isSlug(id)) { "bad id" }
@@ -156,8 +174,11 @@ class MainActivity : Activity() {
             "install" -> library.install(id)
             "apply" -> {
                 Manifest.of(library.load(id))
-                library.edit { it.put("applied", id).put("enabled", true) }
-                showWallpaper()
+                library.edit {
+                    if (screen != null) library.setOwn(it, screen, id) else it.put("applied", id).remove("own")
+                    it.put("enabled", true).put("latest", id)
+                }
+                showWallpaper(screen)
             }
             "tune" -> {
                 val params = input.optJSONObject("params") ?: JSONObject()
@@ -175,7 +196,7 @@ class MainActivity : Activity() {
                 c.put("favorites", JSONArray(if (input.optBoolean("on")) kept + id else kept))
             }
             "delete" -> library.delete(id)
-            "restore" -> library.restore(id)
+            "restore" -> library.restore(id, input)
             "remix" -> {
                 val from = input.optString("from")
                 require(Manifest.isSlug(from)) { "bad id" }
@@ -188,10 +209,35 @@ class MainActivity : Activity() {
 
     private fun done() = JSONObject().put("ok", true)
 
+    /** The settings page where the person lets this app read the wallpaper. */
+    private fun askToRead() = runOnUiThread {
+        if (Build.VERSION.SDK_INT < 33) requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), PICK)
+        else try {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    }
+
+    @Deprecated("The replacement needs a library")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        val at = data?.data ?: return
+        thread {
+            try {
+                checkNotNull(contentResolver.openInputStream(at)).use(library.keeper::choose)
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, e.message, Toast.LENGTH_LONG).show() }
+            }
+            runOnUiThread { page?.evaluateJavascript("dispatchEvent(new Event('focus'))", null) }
+        }
+    }
+
     /** Android asks the user once. After that the running service switches by itself. */
-    private fun showWallpaper() {
-        if (library.isActive()) return
+    private fun showWallpaper(screen: String?) {
+        val keeper = library.keeper
+        if (when (screen) { "home" -> keeper.homeIsOurs(); "lock" -> keeper.lockIsOurs(); else -> library.isActive() }) return
         runOnUiThread {
+            if (screen == "lock") Toast.makeText(this, R.string.choose_lock, Toast.LENGTH_LONG).show()
             val service = ComponentName(this, LiveWallpaper::class.java)
             try {
                 startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, service))

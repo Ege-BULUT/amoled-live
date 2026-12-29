@@ -1,6 +1,5 @@
 package com.egebulut.amoledlive
 
-import android.app.WallpaperManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
@@ -34,6 +33,28 @@ class Library private constructor(private val app: Context) {
     private var config = runCatching { JSONObject(configFile.readText()) }.getOrDefault(JSONObject())
 
     val applied: String? get() = config.optString("applied").ifEmpty { null }
+    /** The last one picked here: Android's preview shows it before it is on any screen. */
+    val latest: String? get() = config.optString("latest").ifEmpty { null }?.takeIf { packageFile(it).exists() }
+    val backup: JSONObject? get() = config.optJSONObject("backup")?.let { JSONObject(it.toString()) }
+    val keeper = Backup(app, this)
+
+    /** "home" or "lock": a wallpaper of its own, or null when it shows the common one. */
+    fun own(screen: String): String? = config.optJSONObject("own")?.optString(screen)?.ifEmpty { null }
+
+    /** What a screen shows: a wallpaper, or the person's own picture as "*home" or "*lock". */
+    fun shown(screen: String): String? {
+        val picture = if (screen == "lock" && keeper.file("lock").exists()) "lock" else "home"
+        val chosen = own(screen) ?: applied
+        if (chosen != null && chosen != PICTURE) return chosen
+        // Without a backup there is no picture to show, and the other screen's wallpaper beats black.
+        return if (keeper.file(picture).exists()) PICTURE + picture
+        else listOf(own("home"), own("lock"), applied).firstOrNull { it != null && it != PICTURE }
+    }
+
+    fun setOwn(c: JSONObject, screen: String, id: String?) {
+        require(screen == "home" || screen == "lock") { "no such screen" }
+        c.put("own", (c.optJSONObject("own") ?: JSONObject()).put(screen, id.orEmpty()))
+    }
     val enabled get() = config.optBoolean("enabled", true)
     fun saved(id: String): JSONObject = config.optJSONObject("saved")?.optJSONObject(id) ?: JSONObject()
 
@@ -42,7 +63,7 @@ class Library private constructor(private val app: Context) {
     fun load(id: String): Files = Package.unpack(packageFile(id).readBytes())
 
     /** True when Android shows our service, not only when the user picked something here. */
-    fun isActive() = WallpaperManager.getInstance(app).wallpaperInfo?.packageName == app.packageName
+    fun isActive() = keeper.homeIsOurs() || keeper.lockIsOurs()
 
     /** Copy, change, write, swap: readers never see half a change. */
     @Synchronized
@@ -66,12 +87,20 @@ class Library private constructor(private val app: Context) {
                 JSONObject().put("manifest", Manifest.of(Package.unpack(file.readBytes())).json).put("installed", file.lastModified() / 1000)
             }.getOrNull()
         }
+        val chosen = applied ?: own("home") ?: own("lock")
+        val size = app.resources.displayMetrics.let { listOf(minOf(it.widthPixels, it.heightPixels), maxOf(it.widthPixels, it.heightPixels)) }
+        val screens = listOf("home" to keeper.homeIsOurs(), "lock" to keeper.lockIsOurs()).mapIndexed { i, (name, on) ->
+            JSONObject().put("name", name).put("size", JSONArray(size)).put("own", own(name) ?: JSONObject.NULL).put("on", on)
+                .put("rect", JSONArray(listOf(i * size[0] * 3 / 2, 0, size[0], size[1])))
+        }
         return JSONObject()
+            .put("screens", JSONArray(screens))
+            .put("backup", keeper.state())
             .put("installed", JSONArray(installed))
             .put("favorites", config.optJSONArray("favorites") ?: JSONArray())
             .put("saved", config.optJSONObject("saved") ?: JSONObject())
             .put("applied", applied ?: JSONObject.NULL)
-            .put("enabled", enabled && applied != null && isActive())
+            .put("enabled", enabled && chosen != null && isActive())
     }
 
     // --- the gallery
@@ -167,10 +196,21 @@ class Library private constructor(private val app: Context) {
 
     fun delete(id: String) {
         move(packages, trash, id)
-        if (applied == id) edit { it.remove("applied") }
+        edit { c ->
+            if (applied == id) c.remove("applied")
+            for (screen in listOf("home", "lock")) if (own(screen) == id) setOwn(c, screen, null)
+        }
     }
 
-    fun restore(id: String) = move(trash, packages, id)
+    /** `input` says where the wallpaper was before it was deleted. */
+    fun restore(id: String, input: JSONObject) {
+        move(trash, packages, id)
+        edit { c ->
+            if (input.optBoolean("all")) c.put("applied", id)
+            val screens = input.optJSONArray("screens") ?: JSONArray()
+            for (i in 0 until screens.length()) setOwn(c, screens.getString(i), id)
+        }
+    }
 
     /** Moved, not erased, so the page can offer an undo. */
     private fun move(from: File, to: File, id: String) {
@@ -205,6 +245,9 @@ class Library private constructor(private val app: Context) {
     }
 
     companion object {
+        /** Stands for the person's own picture. No wallpaper can have this id. */
+        const val PICTURE = "*"
+
         @Volatile
         private var one: Library? = null
         fun of(context: Context) = one ?: synchronized(this) { one ?: Library(context.applicationContext).also { one = it } }
