@@ -3,7 +3,7 @@ name: Code
 on:
   push:
     branches: [main]
-    paths: &code ["player/**", "site/**", "tools/**", "relay/**", "android/**", ".github/workflows/code.yml"]
+    paths: &code ["player/**", "site/**", "tools/**", "relay/**", "android/**", package.json, ".github/workflows/code.yml"]
   pull_request:
     paths: *code
 permissions:
