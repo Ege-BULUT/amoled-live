@@ -46,10 +46,46 @@ impl Default for Config {
     }
 }
 
+#[cfg(windows)]
+pub const NO_CONSOLE: u32 = 0x0800_0000; // CREATE_NO_WINDOW
+
+/// A file or folder next to the program. A Mac app has no place there.
+pub fn beside(name: &str) -> Option<PathBuf> {
+    let program = std::env::current_exe().ok().filter(|_| !cfg!(target_os = "macos"))?;
+    Some(program.parent()?.join(name))
+}
+
+/// The program to start in the background. Windows has a second copy that opens no
+/// console. A Mac app has a helper inside: as the app itself, the player would take the
+/// place of the window in the Dock and in Spotlight.
+pub fn program() -> Result<PathBuf, String> {
+    let own = std::env::current_exe().map_err(|e| e.to_string())?;
+    let quiet = if cfg!(target_os = "macos") {
+        own.parent().map(|p| p.join("../Helpers/amoled-player.app/Contents/MacOS/amoled")).and_then(|p| p.canonicalize().ok())
+    } else {
+        beside("amoled-live.exe")
+    };
+    Ok(quiet.filter(|p| p.is_file()).unwrap_or(own))
+}
+
+/// Tells an open app window to "show" itself or to "quit".
+pub fn signal(what: &str) -> Result<(), String> {
+    fs::write(dir().join("app.signal"), what).map_err(|e| e.to_string())
+}
+
+pub fn take_signal() -> Option<String> {
+    let file = dir().join("app.signal");
+    let what = fs::read_to_string(&file).ok().filter(|s| !s.is_empty())?;
+    fs::remove_file(file).ok()?;
+    Some(what)
+}
+
 pub fn dir() -> PathBuf {
     let env = |name| std::env::var_os(name).map(PathBuf::from);
     let base = if let Some(custom) = env("AMOLED_HOME") {
         return custom;
+    } else if let Some(portable) = beside("data").filter(|d| d.is_dir()) {
+        return portable; // the portable download brings this folder
     } else if cfg!(target_os = "macos") {
         env("HOME").map(|h| h.join("Library/Application Support"))
     } else if cfg!(windows) {
@@ -64,10 +100,10 @@ pub fn library() -> PathBuf {
     dir().join("library")
 }
 
-/// Held by the player while it runs, so there is never more than one.
-pub fn lock() -> Option<fs::File> {
+/// Held by the "player" and by the "app" while they run, so there is never more than one.
+pub fn lock(name: &str) -> Option<fs::File> {
     fs::create_dir_all(dir()).ok()?;
-    let file = fs::File::create(dir().join("player.lock")).ok()?;
+    let file = fs::File::create(dir().join(format!("{name}.lock"))).ok()?;
     file.try_lock().is_ok().then_some(file)
 }
 

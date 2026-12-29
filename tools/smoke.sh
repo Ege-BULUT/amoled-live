@@ -1,13 +1,14 @@
 #!/bin/bash
 # Opens the real app window and the real desktop player for a few seconds, in a
 # throwaway home. Catches what unit tests cannot: crashes in windows and webviews.
-# Needs a signed dist/ (amoled index). usage: tools/smoke.sh player/target/release/amoled
+# Uses the signed dist/ (amoled index) if there is one, or else the public gallery. usage: tools/smoke.sh player/target/release/amoled
 set -uo pipefail
 cd "$(dirname "$0")/.."
 amoled=$1
-export AMOLED_HOME AMOLED_GALLERY="$PWD/dist"
+export AMOLED_HOME
+[ -e dist/index.sig ] && export AMOLED_GALLERY="$PWD/dist"
 AMOLED_HOME=$(mktemp -d)
-command -v cygpath >/dev/null && AMOLED_HOME=$(cygpath -w "$AMOLED_HOME") AMOLED_GALLERY=$(cygpath -w "$AMOLED_GALLERY")
+command -v cygpath >/dev/null && AMOLED_HOME=$(cygpath -m "$AMOLED_HOME")
 log="$AMOLED_HOME/smoke.log"
 fail() { echo "FAIL $*"; cat "$log"; kill "$pid" 2>/dev/null; exit 1; }
 alive() { kill -0 "$pid" 2>/dev/null || fail "$1"; }

@@ -54,20 +54,57 @@ pub fn run() -> Result<(), String> {
         gtk::init().map_err(|e| e.to_string())?;
     }
     #[allow(unused_mut)]
-    let mut builder = EventLoop::builder();
+    let mut builder = EventLoop::<String>::with_user_event();
     #[cfg(target_os = "linux")]
     winit::platform::x11::EventLoopBuilderExtX11::with_x11(&mut builder);
+    let Some(_lock) = config::lock("app") else {
+        return config::signal("show"); // already open: bring that window forward
+    };
+    let _ = config::take_signal();
+    let c = config::load();
+    if c.enabled && c.wallpaper.is_some() {
+        start_player()?; // comes back after Exit in the tray menu
+    }
+    if autostart::is_on() && std::env::var_os("AMOLED_HOME").is_none() {
+        autostart::set(true)?; // the app may have moved since
+    }
     let events = builder.build().map_err(|e| e.to_string())?;
+    let window = events.create_proxy();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if let Some(what) = config::take_signal() {
+                let _ = window.send_event(what);
+            }
+        }
+    });
     events.run_app(&mut App { window: None }).map_err(|e| e.to_string())
 }
 
-impl ApplicationHandler for App {
+/// For the task bar on Windows and Linux. A Mac takes it from the app bundle.
+fn icon() -> Option<winit::window::Icon> {
+    let image = image::load_from_memory(include_bytes!("../runtime/icon.png")).ok()?.into_rgba8();
+    let (width, height) = image.dimensions();
+    winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
+}
+
+impl ApplicationHandler<String> for App {
+    fn user_event(&mut self, events: &ActiveEventLoop, what: String) {
+        if what == "quit" {
+            events.exit();
+        } else if let Some((_, window)) = &self.window {
+            window.set_minimized(false);
+            window.focus_window();
+        }
+    }
+
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
         let attributes = Window::default_attributes()
             .with_title("amoled-live")
+            .with_window_icon(icon())
             .with_inner_size(winit::dpi::LogicalSize::new(1440, 860))
             .with_min_inner_size(winit::dpi::LogicalSize::new(720, 480));
         let build = || {
@@ -290,16 +327,17 @@ fn apply(id: &str) -> Result<(), String> {
 
 /// Starts `amoled run` on its own, unless it is already there.
 fn start_player() -> Result<(), String> {
-    if config::lock().is_none() {
+    if config::lock("player").is_none() {
         return Ok(());
     }
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut command = Command::new(program);
+    let mut command = Command::new(config::program()?);
     command.arg("run").stdin(Stdio::null()).stdout(Stdio::null());
     let log = fs::File::create(config::dir().join("player.log")).map_err(|e| e.to_string())?;
     command.stderr(log);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, config::NO_CONSOLE);
     command.spawn().map(drop).map_err(|e| e.to_string())
 }
 

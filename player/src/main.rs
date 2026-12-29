@@ -8,6 +8,7 @@ mod media;
 mod pack;
 mod player;
 mod publish;
+mod tray;
 
 use clap::{Parser, Subcommand};
 use format::{Overrides, Wallpaper};

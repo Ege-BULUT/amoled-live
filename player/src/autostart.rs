@@ -1,4 +1,5 @@
 //! Start the player at login, the way each system expects it.
+#[cfg(unix)]
 use std::path::PathBuf;
 
 #[cfg(unix)]
@@ -25,7 +26,7 @@ pub fn set(on: bool) -> Result<(), String> {
             _ => Ok(()),
         };
     }
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let program = crate::config::program()?;
     let program = program.to_str().ok_or("the program path is not UTF-8")?;
     let text = if cfg!(target_os = "macos") {
         let program = program.replace('&', "&amp;").replace('<', "&lt;");
@@ -53,7 +54,8 @@ const KEY: [&str; 4] = [r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "
 
 #[cfg(windows)]
 fn reg(args: &[&str]) -> bool {
-    std::process::Command::new("reg").args(args).output().is_ok_and(|o| o.status.success())
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("reg").args(args).creation_flags(crate::config::NO_CONSOLE).output().is_ok_and(|o| o.status.success())
 }
 #[cfg(windows)]
 pub fn is_on() -> bool {
@@ -61,8 +63,7 @@ pub fn is_on() -> bool {
 }
 #[cfg(windows)]
 pub fn set(on: bool) -> Result<(), String> {
-    let program: PathBuf = std::env::current_exe().map_err(|e| e.to_string())?;
-    let run = format!("\"{}\" run", program.display());
+    let run = format!("\"{}\" run", crate::config::program()?.display());
     let done = if on {
         reg(&["add", KEY[0], KEY[1], KEY[2], "/d", &run, KEY[3]])
     } else {

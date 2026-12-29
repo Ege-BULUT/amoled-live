@@ -3,6 +3,7 @@ use crate::{
     config::{self, Config},
     format::Wallpaper,
     gpu::{Gpu, Input, Scene},
+    tray::Tray,
 };
 use std::{
     sync::Arc,
@@ -13,7 +14,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
     event::WindowEvent,
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{Window, WindowId},
 };
 
@@ -33,6 +34,15 @@ struct Screen {
     scene: Option<Scene>,
     occluded: bool,
     covered: bool,
+    click: [f32; 2],
+    click_age: f32,
+}
+
+/// Where a monitor is and how big, in physical pixels, and its scale.
+type Place = (PhysicalPosition<i32>, PhysicalSize<u32>, f64);
+
+fn places(events: &ActiveEventLoop) -> Vec<Place> {
+    events.available_monitors().map(|m| (m.position(), m.size(), m.scale_factor())).collect()
 }
 
 struct Player {
@@ -51,9 +61,10 @@ struct Player {
     last: Instant,
     next: Instant,
     down: bool,
-    click: [f32; 2],
-    click_age: f32,
+    places: Vec<Place>,
     slow: u32,
+    wake: EventLoopProxy<()>,
+    tray: Option<Tray>,
 }
 
 /// Follow the config file, or show one folder in a normal window.
@@ -63,7 +74,7 @@ pub enum Source {
 }
 
 pub fn run(source: Source) -> Result<(), String> {
-    let lock = config::lock();
+    let lock = config::lock("player");
     if matches!(source, Source::Config) && lock.is_none() {
         return Err("the player is already running".into());
     }
@@ -74,7 +85,7 @@ pub fn run(source: Source) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if !preview {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        builder.with_activation_policy(ActivationPolicy::Accessory);
+        builder.with_activation_policy(ActivationPolicy::Accessory).with_activate_ignoring_other_apps(false);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     if !preview {
@@ -100,9 +111,10 @@ pub fn run(source: Source) -> Result<(), String> {
         last: now,
         next: now,
         down: false,
-        click: [0.0; 2],
-        click_age: 1e6,
+        places: Vec::new(),
         slow: 0,
+        wake: events.create_proxy(),
+        tray: None,
     };
     player.reload(true);
     events.run_app(&mut player).map_err(|e| e.to_string())
@@ -139,6 +151,9 @@ impl Player {
             && new.wallpaper == self.settings.wallpaper
             && new.rows == self.settings.rows;
         self.settings = new;
+        if let Some(tray) = &self.tray {
+            tray.set_paused(self.settings.paused);
+        }
         if same {
             // Only sliders moved: keep the running state and swap the values.
             for screen in &mut self.screens {
@@ -199,14 +214,20 @@ impl Player {
         }
     }
 
-    fn open(&mut self, events: &ActiveEventLoop, position: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> Result<(), String> {
+    fn open(&mut self, events: &ActiveEventLoop, (position, size, scale): Place) -> Result<(), String> {
         let mut attributes = Window::default_attributes().with_title("amoled-live");
         if self.preview {
             attributes = attributes.with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
         } else {
-            attributes = host::attributes(attributes.with_decorations(false).with_resizable(false))
-                .with_position(position)
-                .with_inner_size(size)
+            attributes = host::attributes(attributes.with_decorations(false).with_resizable(false));
+            // A Mac lays its screens out in points. Given pixels, winit converts them with
+            // the scale of the main screen, which is wrong for every other one.
+            attributes = if cfg!(target_os = "macos") {
+                attributes.with_position(position.to_logical::<f64>(scale)).with_inner_size(size.to_logical::<f64>(scale))
+            } else {
+                attributes.with_position(position).with_inner_size(size)
+            };
+            attributes = attributes
                 .with_active(false)
                 .with_visible(false);
         }
@@ -226,7 +247,7 @@ impl Player {
         config.format = config.format.remove_srgb_suffix();
         config.desired_maximum_frame_latency = 1;
         config.present_mode = PresentMode::AutoVsync;
-        self.screens.push(Screen { window, surface, config, scene: None, occluded: false, covered: false });
+        self.screens.push(Screen { window, surface, config, scene: None, occluded: false, covered: false, click: [0.0; 2], click_age: 1e6 });
         Ok(())
     }
 
@@ -242,16 +263,14 @@ impl Player {
         self.last = now;
         let dt = real.min(0.1);
         self.clock = (self.clock + dt) % 4096.0;
-        self.click_age = (self.click_age + dt).min(1e6);
         let Some(gpu) = &self.gpu else { return };
 
-        let scale = self.screens.first().map_or(1.0, |s| s.window.scale_factor());
-        let pointer = host::pointer(scale);
-        let down = pointer.is_some_and(|p| p.1);
+        let down = host::pointer(1.0).is_some_and(|p| p.1);
         let pressed = down && !self.down && host::on_desktop();
         self.down = down;
 
         for s in &mut self.screens {
+            s.click_age = (s.click_age + dt).min(1e6);
             let Some(scene) = &mut s.scene else { continue };
             if s.occluded || s.covered {
                 continue;
@@ -265,6 +284,7 @@ impl Player {
                 _ => continue,
             };
             let mut at = [9.0; 2];
+            let pointer = host::pointer(s.window.scale_factor());
             if let (Some((p, _)), Ok(origin)) = (pointer, s.window.inner_position()) {
                 let size = s.window.inner_size();
                 let (w, h) = (size.width as f64, size.height as f64);
@@ -272,8 +292,8 @@ impl Player {
                 if (0.0..w).contains(&x) && (0.0..h).contains(&y) {
                     at = [((x * 2.0 - w) / w.min(h)) as f32, ((h - y * 2.0) / w.min(h)) as f32];
                     if pressed {
-                        self.click = at;
-                        self.click_age = 0.0;
+                        s.click = at;
+                        s.click_age = 0.0;
                     }
                 }
             }
@@ -283,8 +303,8 @@ impl Player {
                 dt,
                 pointer: at,
                 down,
-                click: self.click,
-                click_age: self.click_age,
+                click: s.click,
+                click_age: s.click_age,
             };
             let view = frame.texture.create_view(&Default::default());
             scene.frame(gpu, Some(&view), (s.config.width, s.config.height), &input);
@@ -315,13 +335,13 @@ impl ApplicationHandler for Player {
         if !self.screens.is_empty() {
             return;
         }
-        let places: Vec<_> = if self.preview {
-            vec![(PhysicalPosition::new(0, 0), PhysicalSize::new(1280, 720))]
+        self.places = if self.preview {
+            vec![(PhysicalPosition::new(0, 0), PhysicalSize::new(1280, 720), 1.0)]
         } else {
-            events.available_monitors().map(|m| (m.position(), m.size())).collect()
+            places(events)
         };
-        for (position, size) in places {
-            if let Err(e) = self.open(events, position, size) {
+        for place in self.places.clone() {
+            if let Err(e) = self.open(events, place) {
                 eprintln!("{e}");
                 events.exit();
                 return;
@@ -329,6 +349,17 @@ impl ApplicationHandler for Player {
         }
         self.build_scenes();
         self.last = Instant::now();
+        if !self.preview && self.tray.is_none() {
+            let wake = self.wake.clone();
+            match Tray::new(move || _ = wake.send_event(())) {
+                Ok(tray) => {
+                    tray.set_paused(self.settings.paused);
+                    self.tray = Some(tray);
+                }
+                // Some Linux desktops have no tray. The wallpaper works without one.
+                Err(e) => eprintln!("no tray icon: {e}"),
+            }
+        }
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -345,6 +376,9 @@ impl ApplicationHandler for Player {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if self.tray.as_ref().is_some_and(Tray::handle) {
+            return events.exit();
+        }
         let now = Instant::now();
         if now - self.checked > Duration::from_millis(300) {
             self.checked = now;
@@ -356,8 +390,9 @@ impl ApplicationHandler for Player {
                 for s in &mut self.screens {
                     s.covered = host::covered(&s.window);
                 }
-                let monitors = events.available_monitors().count();
-                if monitors != self.screens.len() && monitors > 0 {
+                // Plugged in, unplugged, moved or set to another resolution.
+                let now = places(events);
+                if now != self.places && !now.is_empty() {
                     self.screens.clear();
                     self.resumed(events);
                 }
