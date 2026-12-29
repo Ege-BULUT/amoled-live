@@ -116,8 +116,9 @@ enum Command {
         /// File for the private key. The public key is printed
         secret: PathBuf,
     },
-    /// Freeze or continue the desktop wallpaper
+    /// Freeze the desktop wallpaper
     Pause,
+    /// Continue after a pause
     Resume,
     /// Show the wallpaper after every login: on or off
     Autostart {

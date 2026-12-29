@@ -73,7 +73,7 @@ impl ApplicationHandler for App {
         let build = || {
             let window = events.create_window(attributes).map_err(|e| e.to_string())?;
             let ours = |url: &str| url.starts_with("amoled://localhost/") || url.starts_with("http://amoled.localhost/");
-            let view = WebViewBuilder::new()
+            let builder = WebViewBuilder::new()
                 .with_background_color((0, 0, 0, 255))
                 .with_devtools(cfg!(debug_assertions))
                 .with_navigation_handler(move |url| ours(&url))
@@ -92,9 +92,11 @@ impl ApplicationHandler for App {
                     let bytes = base64::prelude::BASE64_STANDARD.decode(message.body());
                     *upload() = bytes.ok().filter(|b| b.len() <= MAX_UPLOAD);
                 })
-                .with_url(if cfg!(windows) { "http://amoled.localhost/" } else { "amoled://localhost/" })
-                .build(&window)
-                .map_err(|e| e.to_string())?;
+                .with_url(if cfg!(windows) { "http://amoled.localhost/" } else { "amoled://localhost/" });
+            #[cfg(target_os = "macos")]
+            let view = mac::attach(builder, &window)?;
+            #[cfg(not(target_os = "macos"))]
+            let view = builder.build(&window).map_err(|e| e.to_string())?;
             Ok::<_, String>((view, window))
         };
         match build() {
@@ -119,6 +121,57 @@ impl ApplicationHandler for App {
         }
         let soon = std::time::Instant::now() + std::time::Duration::from_millis(8);
         events.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(soon));
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::{MainThreadMarker, runtime::Sel, sel};
+    use objc2_app_kit::{NSApplication, NSAutoresizingMaskOptions, NSMenu, NSMenuItem};
+    use objc2_foundation::{NSString, ns_string};
+    use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
+
+    /// `build` would replace the window's content view, but winit keeps using that
+    /// view as its own and crashes when the window loses focus. So the page goes
+    /// inside winit's view and grows with it.
+    pub fn attach(builder: WebViewBuilder, window: &winit::window::Window) -> Result<WebView, String> {
+        let view = builder.build_as_child(window).map_err(|e| e.to_string())?;
+        let page = view.webview();
+        page.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        if let (Some(window), Some(parent)) = (page.window(), unsafe { page.superview() }) {
+            page.setFrame(parent.bounds()); // wry starts children at 200 x 200
+            window.makeFirstResponder(Some(&page));
+        }
+        menus();
+        Ok(view)
+    }
+
+    /// Text fields only answer to Command-C, -V and so on when a menu offers them.
+    fn menus() {
+        let main = MainThreadMarker::new().expect("the app runs on the main thread");
+        let Some(bar) = NSApplication::sharedApplication(main).mainMenu() else { return };
+        let edit: &[(&NSString, Sel, &NSString)] = &[
+            (ns_string!("Undo"), sel!(undo:), ns_string!("z")),
+            (ns_string!("Redo"), sel!(redo:), ns_string!("Z")),
+            (ns_string!("Cut"), sel!(cut:), ns_string!("x")),
+            (ns_string!("Copy"), sel!(copy:), ns_string!("c")),
+            (ns_string!("Paste"), sel!(paste:), ns_string!("v")),
+            (ns_string!("Select All"), sel!(selectAll:), ns_string!("a")),
+        ];
+        let window: &[(&NSString, Sel, &NSString)] = &[
+            (ns_string!("Minimize"), sel!(performMiniaturize:), ns_string!("m")),
+            (ns_string!("Close"), sel!(performClose:), ns_string!("w")),
+        ];
+        for (title, items) in [(ns_string!("Edit"), edit), (ns_string!("Window"), window)] {
+            let menu = NSMenu::initWithTitle(main.alloc(), title);
+            for (name, action, key) in items {
+                // SAFETY: standard actions that AppKit sends to whatever has the focus.
+                unsafe { menu.addItemWithTitle_action_keyEquivalent(name, Some(*action), key) };
+            }
+            let holder = NSMenuItem::new(main);
+            holder.setSubmenu(Some(&menu));
+            bar.addItem(&holder);
+        }
     }
 }
 
