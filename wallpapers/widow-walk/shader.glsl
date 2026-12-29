@@ -3,7 +3,7 @@ float light(vec2 p) {
     vec2 beam = HUB + vec2(0.62 * sin(u_time * 0.13), 0.5 * sin(u_time * 0.21 + 1.0));
     float a = length(p - beam);
     float b = length(p - u_pointer);
-    return 0.3 + 0.8 * exp(-a * a * 3.2) + 0.8 * exp(-b * b * 12.0);
+    return 0.28 + 1.05 * exp(-a * a * 3.2) + 0.9 * exp(-b * b * 12.0);
 }
 
 vec4 cell(vec2 uv) {
@@ -28,7 +28,7 @@ vec4 cell(vec2 uv) {
         float i = w.x + float(k);
         vec2 e = vec2(cos(spoke_angle(i)), sin(spoke_angle(i)));
         bool anchor = mod(mod(i, SPOKES), 3.0) < 0.5;
-        float reach = anchor ? 4.0 : ring_radius(RINGS, spoke_reach(i));
+        float reach = anchor ? 9.0 : ring_radius(RINGS, spoke_reach(i));
         if (on_line(p, HUB + e * 0.02, HUB + e * reach)) {
             rgb = p_silk * lit * (w.z > RINGS ? 0.7 : 1.25);
             code = line_code(p, HUB, HUB + e);

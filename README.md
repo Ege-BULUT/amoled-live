@@ -2,27 +2,39 @@
 
 Live wallpapers for macOS, Windows, Linux and Android, made for screens where black means off.
 
-A wallpaper here is a small folder of text: a manifest and a GPU shader. There is no browser engine behind your desktop and no program inside a wallpaper. The first thirteen are ASCII art, where the shader runs once per character instead of once per pixel, so a frame takes about a millisecond on a laptop.
+A wallpaper here is a small folder of text: a manifest and a GPU shader. There is no browser engine behind your desktop and no program inside a wallpaper. They are ASCII art to begin with, where the shader runs once per character instead of once per pixel, so a frame takes well under a millisecond on a laptop.
 
 ## Use it
 
-```sh
-cd player && cargo build --release
-./target/release/amoled
-```
+Get it from the [releases](https://github.com/Ege-BULUT/amoled-live/releases):
 
-This opens the app. **Discover** shows the gallery, **Installed** what is on this computer. Installed wallpapers have a green frame, and one click puts them on the desktop. Right click for favourites and delete. The panel on the right holds the sliders of the chosen wallpaper, including the size of the ASCII canvas.
+| System | Installer | Without installing |
+|---|---|---|
+| macOS 13 or later | `mac.dmg` | `mac-portable.zip` |
+| Windows 10 or later | `windows-setup.exe` | `windows-portable.zip` |
+| Debian, Ubuntu (X11) | `linux.deb` | `linux-portable.zip` |
+| Android 8 or later | `android.apk` | |
+
+The programs are not registered with Apple or Microsoft, which costs money every year, so both systems warn you the first time. On a Mac, open System Settings, Privacy & Security, and choose **Open Anyway**. On Windows, choose **More info**, then **Run anyway**. `SHA256SUMS` on the release page lets you check a download.
+
+Or build it: `cd player && cargo build --release`, then `./target/release/amoled`.
+
+**Discover** shows the gallery, **Installed** what is on this computer. Installed wallpapers have a green frame, and one click puts them on the desktop. Right click for favourites and delete. The panel on the right holds the sliders of the chosen wallpaper, including the size of the ASCII canvas.
 
 **Make from a picture** turns an image, GIF or video into an ASCII wallpaper.
 
-The player stops drawing when windows cover the desktop, and slows down on battery.
+**Several monitors:** the small map above the gallery shows your screens. Pick one to give it a wallpaper of its own, or spread one wallpaper across all of them. The tag `wide` finds the ones composed for three screens.
+
+Closing the window leaves the wallpaper running. The helm in the menu bar (the tray on Windows and Linux) opens the app again, pauses the wallpaper, or exits and gives you your old desktop back.
+
+The player stops drawing when windows cover the desktop, when the screen is locked, and slows down on battery.
 
 | System | State |
 |---|---|
-| macOS | Used in development |
-| Windows | Compiles, not yet tried on a real desktop |
-| Linux | X11 only, not yet tried on a real desktop |
-| Android | In progress |
+| macOS | Used every day in development |
+| Windows | Built and tested by machines only, not yet tried on a real desktop |
+| Linux | X11 only. Built and tested by machines only, not yet tried on a real desktop |
+| Android | Works on an emulator with Android 16, not yet tried on a real phone |
 
 ## Make one
 

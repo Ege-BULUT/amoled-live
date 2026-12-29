@@ -48,13 +48,15 @@ No binary yet? `cd player && cargo build --release`, then use `player/target/rel
 | `player/src/format.rs` | The wallpaper format, its validation and shader compilation |
 | `player/src/gpu.rs` | The passes, on wgpu |
 | `player/runtime/*.glsl` | Code placed around every author shader. `lib.glsl` is the helper library |
-| `player/src/player.rs`, `src/host/` | Desktop windows, pausing, pointer |
+| `player/src/player.rs`, `screens.rs`, `src/host/` | Desktop windows, several monitors, pausing, pointer |
 | `player/src/pack.rs` | Packages, signatures, fingerprints. Read its header before touching security |
-| `player/src/app.rs`, `site/` | The app window, and the page it shares with the public gallery |
+| `player/src/app.rs`, `tray.rs`, `site/` | The app window, the tray icon, and the page the app shares with the public gallery |
 | `android/` | The Android app |
 | `relay/` | Turns an anonymous remix into a pull request |
-| `tools/` | CI helpers and their tests |
+| `tools/` | CI helpers and their tests, `release.sh` for the downloads |
 
 `site/engine.js` and the Android renderer repeat the passes of `gpu.rs`. Change all three together.
 
-Tests: `cd player && cargo test`, then `npm test` and `tools/app-test.sh`, which need a signed `dist/` from `amoled index`.
+Tests: `cd player && cargo test`, then `npm test`, `tools/app-test.sh` and `tools/drive-page.js`, which need a signed `dist/` from `amoled index` and `tools/sign.js`. `tools/smoke.sh` opens the real windows for a few seconds.
+
+A release: raise the version in `player/Cargo.toml`, commit, push the tag `v<version>`. The workflow builds and publishes everything.

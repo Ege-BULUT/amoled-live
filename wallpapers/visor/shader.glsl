@@ -21,6 +21,15 @@ float material(vec3 p) {
     return (abs(p.x) < 0.07 || abs(p.y - 0.24) < 0.105) ? 1.0 : 0.0;
 }
 
+// Old sword cuts: x is how close to the middle of one, y tells its two lips apart.
+vec2 scar(vec2 p, vec2 a, vec2 b) {
+    vec2 d = b - a;
+    float along = clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0);
+    float side = (d.x * (p.y - a.y) - d.y * (p.x - a.x)) / length(d);
+    float width = 0.017 * (1.0 - pow(abs(along * 2.0 - 1.0), 3.0));
+    return vec2(length(p - a - d * along) < width ? 1.0 : 0.0, side);
+}
+
 vec4 cell(vec2 uv) {
     // Off to one side on a wide screen, centred on a phone. Too close to fit either.
     vec2 q = (uv - vec2(view().x > 1.2 ? 0.62 : 0.0, -0.04)) * (view().x > 1.2 ? 1.0 : 0.74);
@@ -82,8 +91,15 @@ vec4 cell(vec2 uv) {
         return vec4(p_torch * 0.12, 46.0);
     }
 
+    vec2 cut = scar(p.xy, vec2(-0.47, 0.06), vec2(-0.17, -0.3));
+    vec2 crown = scar(p.xy, vec2(0.12, 0.7), vec2(0.4, 0.45));
+    if (crown.x > cut.x) cut = crown;
+    bool cleft = p.z > 0.0 && brass < 0.5 && cut.x > 0.5;
+
     vec3 metal = mix(vec3(0.62, 0.68, 0.78), p_brass, brass);
     float tone = (1.05 * diff + 0.35 * spec) * fall * flicker * 1.7;
+    // The upper lip of a cut is in shadow, the lower one turns to the light.
+    if (cleft) tone *= cut.y > 0.0 ? 0.25 : 1.7;
     vec3 rgb = metal * p_torch * tone + p_torch * spec * fall * 0.28;
     rgb = 1.0 - exp(-rgb * 1.25); // rolls off like film, so the plate never burns out
     // A trace of cold sky on the far edge keeps the outline readable.
@@ -96,5 +112,7 @@ vec4 cell(vec2 uv) {
     float code = level < 0.07 ? 46.0 : level < 0.14 ? 58.0 : level < 0.24 ? 45.0 : level < 0.36 ? 61.0 : level < 0.5 ? 43.0 : level < 0.66 ? 42.0 : level < 0.82 ? 37.0 : 35.0;
     if (brass > 0.5) code = level < 0.12 ? 58.0 : level < 0.3 ? 120.0 : level < 0.55 ? 88.0 : 36.0;
     if (brass > 0.5 && length(rivet) < 0.02) code = 79.0;
-    return vec4(rgb * 1.45 + 0.03, code);
+    if (cleft) code = 92.0;
+    // Plate stays below full white, so the brass is always the brightest thing.
+    return vec4(rgb * mix(1.12, 1.42, brass) + 0.03, code);
 }
