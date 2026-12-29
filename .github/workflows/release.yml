@@ -1,9 +1,11 @@
 # Push a tag such as v0.1.0 to build and publish the downloads for every system.
 # The tag has to match the version in player/Cargo.toml. v0.2.0-beta.1 becomes a pre-release.
+# Started by hand, it builds everything and publishes nothing: a rehearsal.
 name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 permissions: {}
 jobs:
   version:
@@ -12,7 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: |
+      - if: github.ref_type == 'tag'
+        run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' player/Cargo.toml | head -1)
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::player/Cargo.toml says $version"; exit 1; }
   build:
@@ -53,6 +56,7 @@ jobs:
         with: { name: android, path: out, if-no-files-found: error }
   release:
     needs: [build, android]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
