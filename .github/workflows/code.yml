@@ -35,7 +35,7 @@ jobs:
         run: tools/smoke.sh player/target/release/amoled
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -qy xvfb dbus-x11
+          sudo apt-get install -qy xvfb dbus-x11 libxkbcommon-x11-0
           xvfb-run -a dbus-run-session tools/smoke.sh player/target/release/amoled
           player/target/release/amoled index wallpapers -o dist
           npm test

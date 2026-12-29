@@ -25,6 +25,18 @@ pub fn attributes(a: WindowAttributes, _: (i32, i32)) -> WindowAttributes {
     a.with_x11_window_type(vec![WindowType::Desktop])
 }
 
+/// Compiling a wallpaper leaves freed memory behind. Give it back to the system.
+pub fn trim() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: part of glibc, may be called at any time.
+        unsafe { malloc_trim(0) };
+    }
+}
+
 pub fn ready() -> bool {
     true
 }

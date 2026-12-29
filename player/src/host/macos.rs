@@ -33,6 +33,15 @@ pub fn attach(window: &Window) {
     }
 }
 
+/// Compiling a wallpaper leaves freed memory behind. Give it back to the system.
+pub fn trim() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: a null zone means all of them, and 0 means as much as possible.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+}
+
 /// Pointer in global physical pixels with a top-left origin, and the left button.
 pub fn pointer(scale: f64) -> Option<((f64, f64), bool)> {
     let main = MainThreadMarker::new()?;

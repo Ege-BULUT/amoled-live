@@ -2,7 +2,7 @@
 use crate::{
     config::{self, Config},
     format::{Overrides, Wallpaper},
-    gpu::{Gpu, Input, Scene},
+    gpu::{Gpu, Input, Passes, Scene},
     screens::{Canvas, Place, canvas, places},
     tray::Tray,
 };
@@ -212,6 +212,7 @@ impl Player {
         let spread: Vec<Place> =
             self.screens.iter().zip(&wanted).filter(|(_, w)| shared(w)).map(|(s, _)| s.place.clone()).collect();
         let mut loaded: BTreeMap<PathBuf, Option<Arc<Wallpaper>>> = BTreeMap::new();
+        let mut compiled: Vec<(PathBuf, Option<u32>, Passes)> = Vec::new();
         let now = Instant::now();
         for (s, wanted) in self.screens.iter_mut().zip(wanted) {
             let Some((dir, rows, params, span)) = wanted else {
@@ -236,8 +237,12 @@ impl Player {
             });
             // On an error the last good one stays.
             let Some(wallpaper) = wallpaper.clone() else { continue };
-            match Scene::new(gpu, &wallpaper, rows, &params, s.config.format) {
-                Ok(scene) => {
+            // Every surface here has the same format, so screens can share the compiled shaders.
+            let known = compiled.iter().find(|c| (&c.0, c.1) == (&show.dir, rows)).map(|c| c.2.clone());
+            let passes = known.map_or_else(|| Passes::new(gpu, &wallpaper, rows, s.config.format), Ok);
+            match passes.and_then(|p| Ok((p.clone(), Scene::with(gpu, &wallpaper, rows, &params, p)?))) {
+                Ok((passes, scene)) => {
+                    compiled.push((show.dir.clone(), rows, passes));
                     s.running = Some(Running {
                         show,
                         wallpaper,
@@ -256,6 +261,9 @@ impl Player {
                 Err(e) => eprintln!("{}: {e}", wallpaper.manifest.id),
             }
         }
+        if !compiled.is_empty() {
+            host::trim();
+        }
         self.fit();
     }
 
@@ -266,7 +274,7 @@ impl Player {
             let (width, height) = s.place.size;
             let scale = s.running.as_mut().map_or(1.0, |r| {
                 r.fresh = true;
-                render_scale(r)
+                render_scale(r, &s.place)
             });
             let (width, height) = (((width as f32 * scale) as u32).max(1), ((height as f32 * scale) as u32).max(1));
             if (s.config.width, s.config.height) != (width, height) || s.surface.get_configuration().is_none() {
@@ -312,9 +320,8 @@ impl Player {
             .ok_or("this GPU cannot draw to the desktop window")?;
         // Colours are authored in display space, so avoid a second sRGB curve.
         config.format = config.format.remove_srgb_suffix();
-        // One picture on the glass, one on its way, one to draw into. With fewer, drawing
-        // waits for the display, and with three screens it waits for each in turn.
-        config.desired_maximum_frame_latency = 2;
+        // Two pictures per screen instead of three. They are most of our memory.
+        config.desired_maximum_frame_latency = 1;
         config.present_mode = PresentMode::AutoVsync;
         self.screens.push(Screen { window, surface, config, place, running: None, occluded: false, covered: false });
         Ok(())
@@ -383,7 +390,7 @@ impl Player {
                 click: r.click,
                 click_age: r.click_age,
             };
-            let scale = render_scale(r);
+            let scale = render_scale(r, &s.place);
             let size = ((whole.size.0 as f32 * scale) as u32, (whole.size.1 as f32 * scale) as u32);
             let window = [whole.offset[0] * scale, whole.offset[1] * scale, s.config.width as f32, s.config.height as f32];
             if !visible {
@@ -417,10 +424,22 @@ impl Player {
     }
 }
 
-fn render_scale(r: &Running) -> f32 {
-    let ascii = r.show.rows.or(r.wallpaper.manifest.rows).is_some();
+/// Pixels to draw for each pixel of the screen, along one side.
+fn render_scale(r: &Running, place: &Place) -> f32 {
     // ponytail: X11 cannot stretch a smaller surface, so Linux always renders at full size.
-    if ascii || cfg!(all(unix, not(target_os = "macos"))) { 1.0 } else { r.wallpaper.manifest.scale }
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        return 1.0;
+    }
+    let ascii = r.show.rows.or(r.wallpaper.manifest.rows).is_some();
+    let own = if ascii { 1.0 } else { r.wallpaper.manifest.scale };
+    own.min(enough(place.size, place.scale))
+}
+
+/// A dense screen needs no more pixels than a 1080p one. Its frames are most of the
+/// memory this program uses: 20 MB each on a Retina laptop. Never below one per point.
+fn enough((w, h): (u32, u32), density: f64) -> f32 {
+    let limit = (1920.0 * 1080.0 / (w as f64 * h as f64)).sqrt();
+    limit.max(1.0 / density).min(1.0) as f32
 }
 
 /// Local time of day, 0 at midnight and 0.5 at noon.
@@ -527,5 +546,17 @@ impl ApplicationHandler for Player {
         let next = self.screens.iter().filter(|s| s.visible()).filter_map(|s| s.running.as_ref()).map(|r| r.next).min();
         let wait = next.filter(|_| !idle).unwrap_or(now + Duration::from_millis(500));
         events.set_control_flow(ControlFlow::WaitUntil(wait));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dense_screens_draw_fewer_pixels() {
+        let enough = super::enough;
+        assert_eq!(enough((1920, 1080), 1.0), 1.0);
+        assert_eq!(enough((2560, 1440), 1.0), 1.0); // large but not dense: it would look soft
+        assert_eq!(enough((3840, 2160), 2.0), 0.5);
+        assert!((enough((2880, 1800), 2.0) - 0.632).abs() < 0.001); // a Retina laptop
     }
 }

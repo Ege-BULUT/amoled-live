@@ -27,7 +27,7 @@ Or build it: `cd player && cargo build --release`, then `./target/release/amoled
 
 Closing the window leaves the wallpaper running. The helm in the menu bar (the tray on Windows and Linux) opens the app again, pauses the wallpaper, or exits and gives you your old desktop back.
 
-The player stops drawing when windows cover the desktop, on a Mac also when the screen is locked, and slows down on battery.
+With two screens the player takes about 80 MB of memory on a Mac. The app window needs about 160 MB more while it is open, and nothing once you close it. The player stops drawing when windows cover the desktop, on a Mac also when the screen is locked, and slows down on battery.
 
 | System | State |
 |---|---|

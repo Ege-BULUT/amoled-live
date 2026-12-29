@@ -28,6 +28,9 @@ pub fn attributes(a: WindowAttributes, position: (i32, i32)) -> WindowAttributes
 }
 
 /// False while Explorer restarts and there is no desktop to draw on.
+/// The Windows heap gives freed memory back by itself.
+pub fn trim() {}
+
 pub fn ready() -> bool {
     unsafe { !FindWindowW(wide("Progman").as_ptr(), null()).is_null() }
 }

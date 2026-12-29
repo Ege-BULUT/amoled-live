@@ -44,7 +44,8 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   const count = s => page.locator(s).count();
   await page.goto('http://amoled.localhost/');
   await page.waitForSelector('.tile'); await page.waitForTimeout(1500);
-  check('13 tiles', await count('.tile') === 13);
+  const { wallpapers } = JSON.parse(fs.readFileSync('dist/index.json', 'utf8'));
+  check('a tile for every wallpaper', await count('.tile') === wallpapers.length);
   // every wallpaper must compile and draw in WebGL
   const drawn = await page.evaluate(async list => {
     const { Engine, unpack } = await import('./engine.js'); const out = [];

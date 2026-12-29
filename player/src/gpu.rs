@@ -183,6 +183,29 @@ fn write(queue: &Queue, texture: &Texture, data: &[u8]) {
     );
 }
 
+/// The compiled wallpaper. Screens that show the same one share it.
+#[derive(Clone)]
+pub struct Passes {
+    main: RenderPipeline,
+    state: Option<RenderPipeline>,
+    glyph: Option<RenderPipeline>,
+    glow: Option<RenderPipeline>,
+}
+
+impl Passes {
+    pub fn new(gpu: &Gpu, w: &Wallpaper, rows: Option<u32>, format: TextureFormat) -> Result<Self, String> {
+        let rows = rows.or(w.manifest.rows);
+        let small = TextureFormat::Rgba8Unorm;
+        let make = |pass, format| Ok::<_, String>(gpu.pipeline(w.compile(pass)?.0, format));
+        Ok(Self {
+            main: make(w.main_pass(rows), if rows.is_some() { small } else { format })?,
+            state: w.state.as_ref().map(|_| make(Pass::State, TextureFormat::Rgba32Float)).transpose()?,
+            glyph: rows.map(|_| make(Pass::Glyph, format)).transpose()?,
+            glow: rows.filter(|_| w.manifest.glow > 0.0).map(|_| make(Pass::Glow, small)).transpose()?,
+        })
+    }
+}
+
 struct Memory {
     pipeline: RenderPipeline,
     views: [TextureView; 2],
@@ -225,8 +248,17 @@ impl Scene {
         overrides: &Overrides,
         format: TextureFormat,
     ) -> Result<Self, String> {
+        Self::with(gpu, w, rows, overrides, Passes::new(gpu, w, rows, format)?)
+    }
+
+    pub fn with(
+        gpu: &Gpu,
+        w: &Wallpaper,
+        rows: Option<u32>,
+        overrides: &Overrides,
+        passes: Passes,
+    ) -> Result<Self, String> {
         let rows = rows.or(w.manifest.rows);
-        let main_format = if rows.is_some() { TextureFormat::Rgba8Unorm } else { format };
         let uniforms = gpu.device.create_buffer(&BufferDescriptor {
             label: None,
             size: 16 * (5 + crate::format::MAX_PARAMS as u64),
@@ -248,30 +280,17 @@ impl Scene {
         let picture = media.as_ref().map(|m| m.texture.create_view(&Default::default()));
         let picture = picture.as_ref().unwrap_or(&gpu.blank);
         let binds = [0, 1].map(|i| gpu.bind(&uniforms, &views[i], &art, picture));
-        let memory = match w.state {
-            Some(_) => Some(Memory {
-                pipeline: gpu.pipeline(w.compile(Pass::State)?.0, TextureFormat::Rgba32Float),
-                views,
-                current: 0,
-            }),
-            None => None,
-        };
-        let grid = match rows {
-            Some(rows) => Some(Grid {
-                glyphs: gpu.pipeline(w.compile(Pass::Glyph)?.0, format),
-                rows,
-                size: (0, 0),
-                cells: None,
-                glow: match w.manifest.glow {
-                    0.0 => None,
-                    _ => Some((gpu.pipeline(w.compile(Pass::Glow)?.0, TextureFormat::Rgba8Unorm), None)),
-                },
-                layout: [0.0; 4],
-            }),
-            None => None,
-        };
+        let memory = passes.state.map(|pipeline| Memory { pipeline, views, current: 0 });
+        let grid = passes.glyph.zip(rows).map(|(glyphs, rows)| Grid {
+            glyphs,
+            rows,
+            size: (0, 0),
+            cells: None,
+            glow: passes.glow.map(|g| (g, None)),
+            layout: [0.0; 4],
+        });
         Ok(Self {
-            main: gpu.pipeline(w.compile(w.main_pass(rows))?.0, main_format),
+            main: passes.main,
             memory,
             grid,
             params: w.uniforms(overrides)?,
@@ -301,15 +320,16 @@ impl Scene {
         }
         let i = input;
         let layout = self.grid.as_ref().map_or([0.0; 4], |g| g.layout);
-        let host = [
+        let mut values = [[0.0; 4]; 5 + crate::format::MAX_PARAMS];
+        values[5..].copy_from_slice(&self.params);
+        values[..5].copy_from_slice(&[
             [size.0 as f32, size.1 as f32, i.time, i.day],
             [i.pointer[0], i.pointer[1], i.down as u8 as f32, 0.0],
             [i.click[0], i.click[1], i.click_age, i.dt],
             layout,
             [self.media.as_ref().map_or(0, |m| m.media.layers()) as f32, self.paper, window[0], window[1]],
-        ];
-        gpu.queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&host));
-        gpu.queue.write_buffer(&self.uniforms, 80, bytemuck::cast_slice(&self.params));
+        ]);
+        gpu.queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&values));
 
         if let Some(m) = &mut self.media {
             let now = m.media.index_at(i.time);
