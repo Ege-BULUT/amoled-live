@@ -16,6 +16,7 @@ log="$AMOLED_HOME/smoke.log"
 fail() { echo "FAIL $*"; cat "$log"; kill "$pid" 2>/dev/null; exit 1; }
 alive() { kill -0 "$pid" 2>/dev/null || fail "$1"; }
 
+rm -rf "$amoled.WebView2" "$amoled.exe.WebView2" # older builds left it here, and CI caches the build folder
 "$amoled" app > "$log" 2>&1 & pid=$!
 if [ $gallery ]; then
   for _ in $(seq 60); do [ -e "$AMOLED_HOME/index-issued" ] && break; sleep 0.5; done
