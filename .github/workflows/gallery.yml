@@ -12,6 +12,8 @@ concurrency:
   group: gallery
 jobs:
   build:
+    # Set the repository variable GALLERY to "on" once the secret AMOLED_SIGNING_KEY is there.
+    if: vars.GALLERY == 'on'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions: { contents: read, issues: write }

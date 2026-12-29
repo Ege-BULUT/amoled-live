@@ -6,7 +6,7 @@ use crate::{format, format::Wallpaper, pack};
 use std::{io::Write, path::Path, process::Command};
 
 const REPOSITORY: &str = "Ege-BULUT/amoled-live";
-const RELAY: &str = "https://amoled-live-relay.vercel.app/api/remix";
+const RELAY: &str = "https://amoled-live.vercel.app/api/remix";
 
 pub fn run(dir: &Path, yes: bool) -> Result<(), String> {
     let files = format::read_folder(dir)?;
