@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "id": "gargoyle-rain",
+  "title": "Gargoyle Rain",
+  "author": "Ege-BULUT",
+  "description": "She has drained this roof for six hundred years. You see her face only when the storm looks at her.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "cinematic",
+    "monochrome"
+  ],
+  "tags": [
+    "gothic",
+    "rain",
+    "storm",
+    "cathedral",
+    "night"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 100,
+  "fps": 30,
+  "params": [
+    {
+      "name": "storm",
+      "label": "Lightning",
+      "type": "color",
+      "default": "#c9dcff"
+    },
+    {
+      "name": "water",
+      "label": "Rain",
+      "type": "color",
+      "default": "#7f9bbd"
+    },
+    {
+      "name": "rain",
+      "label": "Rain",
+      "type": "float",
+      "default": 0.6,
+      "min": 0.0,
+      "max": 1.0
+    },
+    {
+      "name": "strikes",
+      "label": "Seconds between strikes",
+      "type": "float",
+      "default": 11.0,
+      "min": 8.0,
+      "max": 40.0
+    },
+    {
+      "name": "wind",
+      "label": "Wind",
+      "type": "float",
+      "default": 0.3,
+      "min": -1.0,
+      "max": 1.0
+    }
+  ]
+}

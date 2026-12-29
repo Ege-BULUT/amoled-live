@@ -15,7 +15,7 @@ void main() {
         float px = (d - 0.5) * 16.0 / 64.0 * G[3].w;
         // Small characters lose ink to antialiasing, so their strokes get heavier.
         float weight = 0.5 + 0.35 * smoothstep(26.0, 10.0, G[3].w);
-        rgb = c.rgb * clamp(px + weight, 0.0, 1.0) * al_fade();
+        rgb = c.rgb * mix(G[4].y, 1.0, clamp(px + weight, 0.0, 1.0)) * al_fade();
     }
     al_out = vec4(rgb, 1.0);
 }

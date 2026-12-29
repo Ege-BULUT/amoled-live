@@ -4,13 +4,20 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+base64 = "0.23.1"
 bytemuck = "1.25.2"
 clap = { version = "4.6.10", features = ["derive"] }
+ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
+flate2 = "1.2.0"
+getrandom = "0.4.4"
 image = "0.25.10"
 naga = { version = "31.0.1", features = ["glsl-in", "wgsl-out", "glsl-out"] }
 pollster = "1.0.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
+tiny_http = "0.12.2"
+ureq = "3.6.1"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "metal", "dx12", "vulkan", "gles", "wgsl", "naga-ir"] }
 winit = "0.30.13"
 
@@ -27,6 +34,19 @@ panic = "abort"
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-foundation = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Power", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+x11rb = "0.13"
 
 [dev-dependencies]
 epaint_default_fonts = "0.38.1"

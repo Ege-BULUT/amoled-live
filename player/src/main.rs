@@ -1,5 +1,9 @@
+mod config;
 mod format;
 mod gpu;
+mod media;
+mod pack;
+mod player;
 
 use clap::{Parser, Subcommand};
 use format::{Overrides, Wallpaper};
@@ -18,6 +22,24 @@ enum Command {
     Check { dir: PathBuf },
     /// Render still frames to a PNG contact sheet
     Render(Render),
+    /// Open a wallpaper folder in a window and reload it on every save
+    Preview { dir: PathBuf },
+    /// Use a wallpaper folder as the desktop wallpaper
+    Set {
+        dir: PathBuf,
+        /// Characters along the short side: ASCII canvas size
+        #[arg(long)]
+        rows: Option<u32>,
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        params: Vec<String>,
+    },
+    /// Change parameters of the wallpaper on the desktop while it runs
+    Tune { params: Vec<String> },
+    /// Freeze or continue the desktop wallpaper
+    Pause,
+    Resume,
+    /// Draw the desktop wallpaper until stopped
+    Run,
 }
 
 #[derive(clap::Args)]
@@ -33,9 +55,9 @@ struct Render {
     /// Characters along the short side: ASCII canvas size
     #[arg(long)]
     rows: Option<u32>,
-    /// Pointer position as x,y in shader coordinates
-    #[arg(long, value_parser = parse_point, default_value = "9,9", allow_hyphen_values = true)]
-    pointer: [f32; 2],
+    /// Pointer as x,y@seconds in shader coordinates. Repeat to move it along a path
+    #[arg(long = "pointer", value_parser = parse_click, allow_hyphen_values = true)]
+    path: Vec<([f32; 2], f32)>,
     /// Click as x,y@seconds. Repeat for more clicks
     #[arg(long = "click", value_parser = parse_click, allow_hyphen_values = true)]
     clicks: Vec<([f32; 2], f32)>,
@@ -55,7 +77,7 @@ fn parse_point(s: &str) -> Result<[f32; 2], String> {
     Ok([n(x)?, n(y)?])
 }
 fn parse_click(s: &str) -> Result<([f32; 2], f32), String> {
-    let (point, time) = s.split_once('@').ok_or("use x,y@seconds")?;
+    let (point, time) = s.split_once('@').unwrap_or((s, "0"));
     Ok((parse_point(point)?, time.parse::<f32>().map_err(|e| e.to_string())?))
 }
 fn parse_params(w: &Wallpaper, pairs: &[String]) -> Result<Overrides, String> {
@@ -75,11 +97,68 @@ fn main() {
     let result = match Cli::parse().command {
         Command::Check { dir } => check(&dir),
         Command::Render(args) => render(args),
+        Command::Preview { dir } => player::run(player::Source::Preview(dir)),
+        Command::Set { dir, rows, params } => set(&dir, rows, &params),
+        Command::Tune { params } => tune(&params),
+        Command::Pause => edit_config(|c| c.paused = true),
+        Command::Resume => edit_config(|c| c.paused = false),
+        Command::Run => player::run(player::Source::Config),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
+}
+
+fn edit_config(change: impl FnOnce(&mut config::Config)) -> Result<(), String> {
+    let mut c = config::load();
+    change(&mut c);
+    config::save(&c)
+}
+
+fn set(dir: &std::path::Path, rows: Option<u32>, params: &[String]) -> Result<(), String> {
+    if rows.is_some_and(|r| !format::ROWS.contains(&r)) {
+        return Err("rows must be 24-200".into());
+    }
+    let w = Wallpaper::load(dir)?;
+    w.compile(w.main_pass(rows.or(w.manifest.rows)))?;
+    let params = parse_params(&w, params)?;
+    let dir = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    edit_config(|c| {
+        c.wallpaper = Some(dir);
+        c.params = params;
+        c.rows = rows;
+        c.paused = false;
+    })?;
+    println!("{} is set. `amoled run` shows it if the player is not running yet.", w.manifest.title);
+    Ok(())
+}
+
+fn tune(params: &[String]) -> Result<(), String> {
+    let dir = config::load().wallpaper.ok_or("no wallpaper is set")?;
+    let new = parse_params(&Wallpaper::load(&dir)?, params)?;
+    edit_config(|c| c.params.extend(new))
+}
+
+/// Seconds east of UTC.
+fn local_offset() -> i64 {
+    // ponytail: read once at start, so a daylight-saving change shows after a restart.
+    #[cfg(unix)]
+    if let Ok(out) = std::process::Command::new("date").arg("+%z").output()
+        && let Ok(n) = String::from_utf8_lossy(&out.stdout).trim().parse::<i64>()
+    {
+        return n.signum() * (n.abs() / 100 * 3600 + n.abs() % 100 * 60);
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Time::*;
+        let mut z: TIME_ZONE_INFORMATION = std::mem::zeroed();
+        let mode = GetTimeZoneInformation(&mut z);
+        let extra = if mode == 2 /* TIME_ZONE_ID_DAYLIGHT */ { z.DaylightBias } else { z.StandardBias };
+        return -((z.Bias + extra) as i64) * 60;
+    }
+    #[allow(unreachable_code)]
+    0
 }
 
 fn check(dir: &std::path::Path) -> Result<(), String> {
@@ -110,21 +189,35 @@ fn check(dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-fn render(args: Render) -> Result<(), String> {
+/// Position on a timed path. Far off screen while there is none.
+fn along(path: &[([f32; 2], f32)], time: f32) -> [f32; 2] {
+    let next = path.partition_point(|p| p.1 <= time);
+    match (next.checked_sub(1).map(|i| path[i]), path.get(next)) {
+        (Some((a, t0)), Some((b, t1))) => {
+            let k = (time - t0) / (t1 - t0);
+            [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
+        }
+        (Some((a, _)), None) => a,
+        _ => [9.0; 2],
+    }
+}
+
+fn render(mut args: Render) -> Result<(), String> {
     let w = Wallpaper::load(&args.dir)?;
     let overrides = parse_params(&w, &args.params)?;
     let screen = gpu::Offscreen::new(args.size)?;
     let mut scene = gpu::Scene::new(&screen.gpu, &w, args.rows, &overrides, gpu::Offscreen::FORMAT)?;
     let dt = 1.0 / w.manifest.fps as f32;
-    let mut times = args.times;
+    let mut times = std::mem::take(&mut args.times);
     times.sort_by(f32::total_cmp);
+    args.path.sort_by(|a, b| a.1.total_cmp(&b.1));
     let at = |time: f32| {
         let click = args.clicks.iter().filter(|c| c.1 <= time).max_by(|a, b| a.1.total_cmp(&b.1));
         gpu::Input {
             time,
             day: 0.5,
             dt,
-            pointer: args.pointer,
+            pointer: along(&args.path, time),
             down: click.is_some_and(|c| time - c.1 < 0.15),
             click: click.map_or([0.0; 2], |c| c.0),
             click_age: click.map_or(1e6, |c| time - c.1),

@@ -2,13 +2,14 @@
 // Shared by every platform. Naga turns the assembled source into Metal, HLSL,
 // SPIR-V and GLSL ES, so a shader that passes `amoled check` runs everywhere.
 layout(set = 0, binding = 0) uniform Host {
-    vec4 G[4];  // w, h, time, day | pointer.xy, down, y-up | click.xy, click age, dt | grid offset, cell size
+    // w, h, time, day | pointer.xy, down, y-up | click.xy, click age, dt | grid offset, cell size | layers, paper
+    vec4 G[5];
     vec4 P[16]; // one slot per manifest parameter
 };
 layout(set = 0, binding = 1) uniform texture2D al_a; // author passes: memory. glyph pass: grid
 layout(set = 0, binding = 2) uniform texture2D al_b; // author passes: art.txt. glyph pass: font
 layout(set = 0, binding = 3) uniform sampler al_s;
-layout(set = 0, binding = 4) uniform texture2D al_c; // author passes: current media frame
+layout(set = 0, binding = 4) uniform texture2D al_c; // author passes: media frame or stacked layers
 layout(location = 0) out vec4 al_out;
 #define u_resolution (G[0].xy)
 #define u_time (G[0].z)

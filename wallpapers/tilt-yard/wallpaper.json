@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "id": "tilt-yard",
+  "title": "Tilt Yard",
+  "author": "Ege-BULUT",
+  "description": "The tournament's banners, hung close enough to hide the sky. Every coat of arms is invented; run your pointer through the cloth.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "psychedelic"
+  ],
+  "tags": [
+    "medieval",
+    "colorful",
+    "heraldry",
+    "banners",
+    "interactive"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "paper": 0.3,
+  "rows": 112,
+  "fps": 30,
+  "params": [
+    {
+      "name": "wind",
+      "label": "Wind",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 2.5
+    },
+    {
+      "name": "banner",
+      "label": "Banner size",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.6,
+      "max": 1.8
+    },
+    {
+      "name": "sun",
+      "label": "Sunlight",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 1.5
+    },
+    {
+      "name": "herald",
+      "label": "Which families came",
+      "type": "float",
+      "default": 3.0,
+      "min": 0.0,
+      "max": 40.0
+    }
+  ]
+}

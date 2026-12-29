@@ -1,5 +1,6 @@
 //! Draws a wallpaper with wgpu. Used by the desktop player and by `amoled render`.
 use crate::format::{Overrides, Pass, Wallpaper};
+use crate::media::Media;
 use wgpu::*;
 
 const MEMORY: u32 = 64;
@@ -158,13 +159,18 @@ fn target(device: &Device, w: u32, h: u32, format: TextureFormat, extra: Texture
 
 fn upload(device: &Device, queue: &Queue, w: u32, h: u32, format: TextureFormat, data: &[u8]) -> TextureView {
     let texture = target(device, w, h, format, TextureUsages::COPY_DST);
+    write(queue, &texture, data);
+    texture.create_view(&Default::default())
+}
+
+fn write(queue: &Queue, texture: &Texture, data: &[u8]) {
+    let bytes_per_row = Some(data.len() as u32 / texture.height());
     queue.write_texture(
         texture.as_image_copy(),
         data,
-        TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(data.len() as u32 / h), rows_per_image: None },
+        TexelCopyBufferLayout { offset: 0, bytes_per_row, rows_per_image: None },
         texture.size(),
     );
-    texture.create_view(&Default::default())
 }
 
 struct Memory {
@@ -189,6 +195,14 @@ pub struct Scene {
     uniforms: Buffer,
     params: [[f32; 4]; crate::format::MAX_PARAMS],
     binds: [BindGroup; 2],
+    media: Option<Playing>,
+    paper: f32,
+}
+
+struct Playing {
+    media: std::sync::Arc<Media>,
+    texture: Texture,
+    shown: usize,
 }
 
 impl Scene {
@@ -203,7 +217,7 @@ impl Scene {
         let main_format = if rows.is_some() { TextureFormat::Rgba8Unorm } else { format };
         let uniforms = gpu.device.create_buffer(&BufferDescriptor {
             label: None,
-            size: 16 * (4 + crate::format::MAX_PARAMS as u64),
+            size: 16 * (5 + crate::format::MAX_PARAMS as u64),
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -213,7 +227,15 @@ impl Scene {
             target(&gpu.device, MEMORY, MEMORY, TextureFormat::Rgba32Float, TextureUsages::RENDER_ATTACHMENT)
                 .create_view(&Default::default())
         });
-        let binds = [0, 1].map(|i| gpu.bind(&uniforms, &views[i], &art, &gpu.blank));
+        let media = w.media.as_ref().map(|media| {
+            let (width, height) = media.texture_size();
+            let texture = target(&gpu.device, width, height, TextureFormat::Rgba8Unorm, TextureUsages::COPY_DST);
+            write(&gpu.queue, &texture, &media.frame(0));
+            Playing { media: media.clone(), texture, shown: 0 }
+        });
+        let picture = media.as_ref().map(|m| m.texture.create_view(&Default::default()));
+        let picture = picture.as_ref().unwrap_or(&gpu.blank);
+        let binds = [0, 1].map(|i| gpu.bind(&uniforms, &views[i], &art, picture));
         let memory = match w.state {
             Some(_) => Some(Memory {
                 pipeline: gpu.pipeline(w.compile(Pass::State)?.0, TextureFormat::Rgba32Float),
@@ -239,6 +261,8 @@ impl Scene {
             params: w.uniforms(overrides)?,
             uniforms,
             binds,
+            media,
+            paper: w.manifest.paper,
         })
     }
 
@@ -265,9 +289,18 @@ impl Scene {
             [i.pointer[0], i.pointer[1], i.down as u8 as f32, 0.0],
             [i.click[0], i.click[1], i.click_age, i.dt],
             layout,
+            [self.media.as_ref().map_or(0, |m| m.media.layers()) as f32, self.paper, 0.0, 0.0],
         ];
         gpu.queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&host));
-        gpu.queue.write_buffer(&self.uniforms, 64, bytemuck::cast_slice(&self.params));
+        gpu.queue.write_buffer(&self.uniforms, 80, bytemuck::cast_slice(&self.params));
+
+        if let Some(m) = &mut self.media {
+            let now = m.media.index_at(i.time);
+            if now != m.shown && view.is_some() {
+                write(&gpu.queue, &m.texture, &m.media.frame(now));
+                m.shown = now;
+            }
+        }
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let mut current = 0;

@@ -6,8 +6,17 @@
 //! - `state.glsl`      optional, `vec4 state(int x, int y)`: memory between frames
 //! - `common.glsl`     optional, shared by both shaders
 //! - `art.txt`         optional, printable ASCII read with `art(col, row)`
+//! - `media.bin`       optional, imported image or video read with `media(uv)`
+//! - `layer0.png`..3   optional, cut-outs read with `layer(i, uv)`
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path};
+use crate::media::Media;
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+
+/// Everything a wallpaper folder may contain. Other files are refused.
+pub const FILES: &[&str] = &[
+    "wallpaper.json", "shader.glsl", "state.glsl", "common.glsl", "art.txt", "media.bin",
+    "layer0.png", "layer1.png", "layer2.png", "layer3.png",
+];
 
 pub const MAX_PARAMS: usize = 16;
 const MAX_SHADER_BYTES: usize = 64 * 1024;
@@ -45,6 +54,10 @@ pub struct Manifest {
     /// on a `pixels` wallpaper it turns the ASCII conversion on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<u32>,
+    /// How much of a character's colour also fills the cell behind it.
+    /// Keep 0 for black wallpapers: every tinted pixel is a pixel that is on.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paper: f32,
     #[serde(default = "default_fps")]
     pub fps: u32,
     /// Internal render resolution relative to the display.
@@ -70,6 +83,9 @@ pub enum Pass {
     Glyph,
 }
 
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
 fn default_fps() -> u32 {
     30
 }
@@ -145,19 +161,20 @@ pub struct Wallpaper {
     pub state: Option<String>,
     pub common: String,
     pub art: String,
+    pub media: Option<Arc<Media>>,
 }
 
 impl Wallpaper {
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let optional = |name: &str| {
-            let path = dir.join(name);
-            match fs::read_to_string(&path) {
-                Ok(text) => Ok(Some(text)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(format!("{}: {e}", path.display())),
-            }
+        Self::from_files(&read_folder(dir)?)
+    }
+
+    pub fn from_files(files: &Files) -> Result<Self, String> {
+        let optional = |name: &str| match files.get(name) {
+            Some(bytes) => String::from_utf8(bytes.clone()).map(Some).map_err(|_| format!("{name}: not UTF-8")),
+            None => Ok(None),
         };
-        let read = |name: &str| optional(name)?.ok_or(format!("{}: missing", dir.join(name).display()));
+        let read = |name: &str| optional(name)?.ok_or(format!("{name} is missing"));
         let manifest = serde_json::from_str(&read("wallpaper.json")?)
             .map_err(|e| format!("wallpaper.json: {e}"))?;
         let wallpaper = Self {
@@ -166,6 +183,7 @@ impl Wallpaper {
             state: optional("state.glsl")?,
             common: optional("common.glsl")?.unwrap_or_default(),
             art: optional("art.txt")?.unwrap_or_default(),
+            media: Media::from_files(files)?.map(Arc::new),
         };
         wallpaper.validate()?;
         Ok(wallpaper)
@@ -241,6 +259,7 @@ impl Wallpaper {
                 need(false, format!("param default {e}"));
             }
         }
+        need((0.0..=0.6).contains(&m.paper), "paper must be 0-0.6".into());
         need(m.rows.is_none_or(|r| ROWS.contains(&r)), "rows must be 24-200".into());
         need(m.draws == Draws::Pixels || m.rows.is_some(), "a wallpaper that draws cells needs rows".into());
         for (name, code) in [
@@ -249,8 +268,8 @@ impl Wallpaper {
             ("common.glsl", self.common.as_str()),
         ] {
             need(code.len() <= MAX_SHADER_BYTES, format!("{name} is over 64 KiB"));
-            need(!code.contains("al_") && !code.contains('#'),
-                format!("{name}: names with al_ and # directives are reserved, use const instead"));
+            need(!reserved(code) && !code.contains('#'),
+                format!("{name}: names starting with al_ and # directives are reserved, use const instead"));
         }
         let art_ok = self.art.lines().count() <= 512
             && self.art.lines().all(|l| l.len() <= 512 && l.bytes().all(|b| (32..127).contains(&b)));
@@ -360,6 +379,28 @@ impl Wallpaper {
     }
 }
 
+/// True when an identifier starts with the runtime's own prefix.
+fn reserved(code: &str) -> bool {
+    code.match_indices("al_").any(|(i, _)| {
+        !code[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+pub fn read_folder(dir: &Path) -> Result<Files, String> {
+    let mut files = Files::new();
+    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Notes and editor leftovers are fine locally, they just never enter a package.
+        if FILES.contains(&name.as_str()) {
+            let bytes = fs::read(entry.path()).map_err(|e| format!("{name}: {e}"))?;
+            files.insert(name, bytes);
+        }
+    }
+    Ok(files)
+}
+
 fn is_word(s: &str) -> bool {
     !s.is_empty()
         && s.split('-').all(|part| {
@@ -384,7 +425,7 @@ mod tests {
             ]
         }))
         .unwrap();
-        Wallpaper { manifest, shader: shader.into(), state: None, common: String::new(), art: String::new() }
+        Wallpaper { manifest, shader: shader.into(), state: None, common: String::new(), art: String::new(), media: None }
     }
 
     #[test]

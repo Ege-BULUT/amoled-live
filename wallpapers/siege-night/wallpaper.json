@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "id": "siege-night",
+  "title": "Siege Night",
+  "author": "Ege-BULUT",
+  "description": "Nobody lit a fire until the first pot flew. Two trebuchets keep the wall awake; click and they aim for that spot.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "cinematic"
+  ],
+  "tags": [
+    "medieval",
+    "war",
+    "castle",
+    "trebuchet",
+    "night",
+    "interactive"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 108,
+  "fps": 30,
+  "params": [
+    {
+      "name": "fire",
+      "label": "Fire",
+      "type": "color",
+      "default": "#ff8a2b"
+    },
+    {
+      "name": "stone",
+      "label": "Stone",
+      "type": "color",
+      "default": "#a7a9b8"
+    },
+    {
+      "name": "every",
+      "label": "Seconds between shots",
+      "type": "float",
+      "default": 4.5,
+      "min": 2.0,
+      "max": 20.0
+    },
+    {
+      "name": "reach",
+      "label": "Firelight reach",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 2.0
+    }
+  ]
+}

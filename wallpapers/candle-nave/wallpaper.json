@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "id": "candle-nave",
+  "title": "Candle Nave",
+  "author": "Ege-BULUT",
+  "description": "A monk carries one candle down a nave with no end. Pillars and ribs step out of the dark, pass, and are gone.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "cinematic",
+    "monochrome"
+  ],
+  "tags": [
+    "gothic",
+    "medieval",
+    "cathedral",
+    "night"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 104,
+  "fps": 30,
+  "params": [
+    {
+      "name": "flame",
+      "label": "Candle",
+      "type": "color",
+      "default": "#ffb765"
+    },
+    {
+      "name": "stone",
+      "label": "Stone",
+      "type": "color",
+      "default": "#b9b2a6"
+    },
+    {
+      "name": "pace",
+      "label": "Walking pace",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 3.0
+    },
+    {
+      "name": "reach",
+      "label": "Candle reach",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.4,
+      "max": 2.5
+    }
+  ]
+}

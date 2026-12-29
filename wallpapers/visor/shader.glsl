@@ -6,11 +6,11 @@ float helm(vec3 p) {
     float ridge = 0.045 * exp(-p.x * p.x * 14.0) * step(0.0, p.z);
     float shell = length(vec2(p.x, p.z * 0.84)) - r - ridge;
     float body = max(shell, max(h - 0.86, -h - 0.98)) * 0.8;
-    // Raised cross: one bar down the face, one along the eyes.
-    float bar = max(shell - 0.028, max(abs(p.x) - 0.065, max(h - 0.8, -h - 0.92)));
-    float brow = max(shell - 0.028, abs(h - 0.24) - 0.1);
+    // Raised cross: one bar down the face, one along the eyes, both bevelled.
+    float bar = smoothstep(0.1, 0.05, abs(p.x)) * smoothstep(0.84, 0.78, h);
+    float brow = smoothstep(0.125, 0.085, abs(h - 0.24));
     float d = body;
-    if (p.z > 0.0) d = min(d, min(bar, brow) * 0.8);
+    if (p.z > 0.0) d -= 0.024 * max(bar, brow);
     // Eye slit, split by the bar.
     float slit = max(abs(h - 0.24) - 0.032, max(abs(p.x) - 0.42, 0.072 - abs(p.x)));
     if (p.z > 0.0) d = max(d, -max(slit, -shell - 0.2));
@@ -23,7 +23,7 @@ float material(vec3 p) {
 
 vec4 cell(vec2 uv) {
     // Off to one side on a wide screen, centred on a phone. Too close to fit either.
-    vec2 q = uv - vec2(view().x > 1.2 ? 0.62 : 0.0, -0.04);
+    vec2 q = (uv - vec2(view().x > 1.2 ? 0.62 : 0.0, -0.04)) * (view().x > 1.2 ? 1.0 : 0.74);
     vec3 ro = vec3(0.0, 0.0, 3.0);
     vec3 rd = normalize(vec3(q * 0.98, -2.6));
     float a = 0.55 * sin(u_time * p_turn_speed) - 0.42;
@@ -83,15 +83,18 @@ vec4 cell(vec2 uv) {
     }
 
     vec3 metal = mix(vec3(0.62, 0.68, 0.78), p_brass, brass);
-    float tone = (0.95 * diff + 0.8 * spec) * fall * flicker * 1.7;
-    vec3 rgb = metal * p_torch * tone + p_torch * spec * fall * 0.45;
+    float tone = (1.05 * diff + 0.35 * spec) * fall * flicker * 1.7;
+    vec3 rgb = metal * p_torch * tone + p_torch * spec * fall * 0.28;
+    rgb = 1.0 - exp(-rgb * 1.25); // rolls off like film, so the plate never burns out
     // A trace of cold sky on the far edge keeps the outline readable.
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
     rgb += vec3(0.16, 0.24, 0.4) * rim;
     float level = max(rgb.r, max(rgb.g, rgb.b));
     if (level < 0.035) return vec4(0.0, 0.0, 0.0, 32.0);
     vec2 rivet = vec2(abs(p.x) - 0.045, mod(p.y, 0.2) - 0.1);
-    float code = ramp(pow(level, 0.7));
+    // Brushed plate and chased brass wear different characters.
+    float code = level < 0.07 ? 46.0 : level < 0.14 ? 58.0 : level < 0.24 ? 45.0 : level < 0.36 ? 61.0 : level < 0.5 ? 43.0 : level < 0.66 ? 42.0 : level < 0.82 ? 37.0 : 35.0;
+    if (brass > 0.5) code = level < 0.12 ? 58.0 : level < 0.3 ? 120.0 : level < 0.55 ? 88.0 : 36.0;
     if (brass > 0.5 && length(rivet) < 0.02) code = 79.0;
-    return vec4(rgb * 1.25 + 0.03, code);
+    return vec4(rgb * 1.45 + 0.03, code);
 }

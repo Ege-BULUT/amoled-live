@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "id": "moth-lamp",
+  "title": "Moth Lamp",
+  "author": "Ege-BULUT",
+  "description": "One bulb and everything that loves it. The lamp hangs from your pointer; the moths never learn.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "minimal",
+    "soft"
+  ],
+  "tags": [
+    "insects",
+    "moth",
+    "night",
+    "interactive"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 108,
+  "fps": 30,
+  "params": [
+    {
+      "name": "bulb",
+      "label": "Bulb",
+      "type": "color",
+      "default": "#ffd27a"
+    },
+    {
+      "name": "dust",
+      "label": "Wings",
+      "type": "color",
+      "default": "#d9c4a3"
+    },
+    {
+      "name": "size",
+      "label": "Moth size",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 1.8
+    },
+    {
+      "name": "frenzy",
+      "label": "Frenzy",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.3,
+      "max": 2.5
+    }
+  ]
+}

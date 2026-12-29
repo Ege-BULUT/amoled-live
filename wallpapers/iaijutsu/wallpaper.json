@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "id": "iaijutsu",
+  "title": "Iaijutsu",
+  "author": "Ege-BULUT",
+  "description": "He is always standing there. You see him only in what the blade throws back: a sliver at rest, all of him for one cut. Click to choose where it goes.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "cinematic",
+    "minimal"
+  ],
+  "tags": [
+    "samurai",
+    "warrior",
+    "armour",
+    "interactive"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 104,
+  "fps": 30,
+  "params": [
+    {
+      "name": "lacing",
+      "label": "Lacing",
+      "type": "color",
+      "default": "#86b85a"
+    },
+    {
+      "name": "gold",
+      "label": "Crest",
+      "type": "color",
+      "default": "#e2b04a"
+    },
+    {
+      "name": "steel",
+      "label": "Blade light",
+      "type": "color",
+      "default": "#dfeaff"
+    },
+    {
+      "name": "wait",
+      "label": "Seconds between cuts",
+      "type": "float",
+      "default": 9.0,
+      "min": 5.0,
+      "max": 30.0
+    },
+    {
+      "name": "dusk",
+      "label": "How slowly darkness closes",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.4,
+      "max": 3.0
+    }
+  ]
+}

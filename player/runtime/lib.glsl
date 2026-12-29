@@ -22,6 +22,21 @@ float fbm(vec2 p) {
     }
     return sum;
 }
+// False on phones and while the pointer is on another screen.
+bool has_pointer() { return abs(u_pointer.x) < 8.0; }
+float sd_ellipsoid(vec3 p, vec3 r) {
+    float k = length(p / r);
+    return k * (k - 1.0) / max(length(p / (r * r)), 0.0001);
+}
+float sd_capsule(vec3 p, vec3 a, vec3 b, float r) {
+    vec3 pa = p - a;
+    vec3 ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / max(dot(ba, ba), 0.000001), 0.0, 1.0)) - r;
+}
+float sd_box3(vec3 p, vec3 b, float r) {
+    vec3 q = abs(p) - b + r;
+    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
+}
 mat2 rot(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 float smin(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.0) / k;

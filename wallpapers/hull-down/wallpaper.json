@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "id": "hull-down",
+  "title": "Hull Down",
+  "author": "Ege-BULUT",
+  "description": "A tank dug in behind a ridge, lit by something burning just out of frame. The gun follows your pointer at its own pace. Click and it fires when it bears.",
+  "categories": [
+    "ascii-art"
+  ],
+  "styles": [
+    "cinematic"
+  ],
+  "tags": [
+    "tanks",
+    "ww2",
+    "war",
+    "interactive"
+  ],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 100,
+  "fps": 30,
+  "params": [
+    {
+      "name": "fire",
+      "label": "Burning wreck",
+      "type": "color",
+      "default": "#ff8a3c"
+    },
+    {
+      "name": "paint",
+      "label": "Paint",
+      "type": "color",
+      "default": "#8c9068"
+    },
+    {
+      "name": "traverse",
+      "label": "Traverse speed",
+      "type": "float",
+      "default": 1.0,
+      "min": 0.3,
+      "max": 3.0
+    },
+    {
+      "name": "flash",
+      "label": "Muzzle flash",
+      "type": "float",
+      "default": 0.8,
+      "min": 0.0,
+      "max": 1.0
+    }
+  ]
+}
