@@ -67,7 +67,8 @@ kill "$pid"; wait "$pid" 2>/dev/null
 echo "ok   desktop player"
 # The lock screen's program, started the way Windows does it. MSYS would turn /s into a path.
 saver="$AMOLED_HOME/amoled-live.scr"
-cp "$amoled" "$saver"
+program=$amoled; [ -e "$amoled.exe" ] && program=$amoled.exe # without .exe here, MSYS adds it to the copy
+cp "$program" "$saver"
 MSYS2_ARG_CONV_EXCL='*' "$saver" /s >> "$log" 2>&1 & pid=$!
 sleep 4; alive "screen saver"
 kill "$pid"; wait "$pid" 2>/dev/null
