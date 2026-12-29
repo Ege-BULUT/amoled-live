@@ -81,6 +81,9 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   check('a new version offers a restart', (await page.locator('#toast').textContent()).includes('1.1.0'));
   await page.locator('#toast button').click(); await page.waitForTimeout(200);
   check('and restarts', calls.at(-1)[0] === 'restart');
+  await shot('update'); calls.length = 0;
+  await page.locator('#update').click(); await page.waitForTimeout(200);
+  check('a button for it stays after the notice', !await page.locator('#toast').isVisible() && calls.at(-1)?.[0] === 'restart');
   await page.locator('#settings').click(); await page.locator('dialog [name=updates]').uncheck(); await shot('settings');
   await page.locator('dialog .main').click(); await page.waitForTimeout(300);
   check('updates can be switched off', store.auto_update === false);
@@ -203,6 +206,9 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   await tile('visor').click(); await page.waitForTimeout(400); await shot('phone');
   await page.locator('.close').click();
   check('the panel closes on a phone', !await page.locator('#panel').isVisible());
+  await page.locator('#settings').click(); await page.locator('dialog .link').click(); await page.locator('dialog [value=cancel]').click(); await shot('phone-update');
+  const row = await page.$$eval('h1, #update, #settings', all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right, (r.top + r.bottom) / 2]));
+  check('the button for a new version fits beside the name', row.length === 3 && row.every((r, i) => !i || r[0] >= row[i - 1][1] && Math.abs(r[2] - row[0][2]) < 8) && row[2][1] <= 390);
 
   // --- the phone's own two screens, and a copy of the old wallpaper before it is replaced
   store.screens = ['home', 'lock'].map((name, i) => ({ name, rect: [i * 600, 0, 400, 860], size: [400, 860], own: null, on: false }));

@@ -563,9 +563,15 @@ async function selfUpdate(asked = false) {
   if (asked) toast(t('checking'));
   let found;
   try { found = await api('update'); } catch (e) { return asked ? toast(t('failed', e.message)) : console.warn(e); }
-  if (found.state === 'ready') toast(t(state.backup ? 'updateReadyPhone' : 'updateReady', found.version), t(state.backup ? 'installNow' : 'restart'), () => attempt(() => api('restart')));
-  else if (found.state === 'manual') toast(t('updateManual', found.version), t('download'), () => open('https://github.com/Ege-BULUT/amoled-live/releases/latest'));
-  else if (asked) toast(t('upToDate', found.version));
+  const offer = {
+    ready: [state.backup ? 'updateReadyPhone' : 'updateReady', state.backup ? 'installNow' : 'restart', () => attempt(() => api('restart'))],
+    manual: ['updateManual', 'download', () => open('https://github.com/Ege-BULUT/amoled-live/releases/latest')],
+  }[found.state];
+  if (!offer) return asked && toast(t('upToDate', found.version));
+  const [text, action, run] = offer;
+  toast(t(text, found.version), t(action), run);
+  // The notice goes away after a few seconds. This button stays.
+  Object.assign($('update'), { hidden: false, textContent: t('updateNow'), onclick: run });
 }
 
 // --- context menu
