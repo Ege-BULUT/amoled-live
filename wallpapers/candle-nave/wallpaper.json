@@ -15,12 +15,13 @@
     "gothic",
     "medieval",
     "cathedral",
-    "night"
+    "night",
+    "wide"
   ],
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 104,
-  "glow": 0.7,
+  "glow": 0.55,
   "fps": 30,
   "params": [
     {

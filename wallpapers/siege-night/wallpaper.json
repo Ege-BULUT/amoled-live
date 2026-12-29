@@ -16,12 +16,13 @@
     "castle",
     "trebuchet",
     "night",
-    "interactive"
+    "interactive",
+    "wide"
   ],
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 108,
-  "glow": 0.9,
+  "glow": 1.1,
   "fps": 30,
   "params": [
     {

@@ -15,6 +15,8 @@ float rampart(float x) {
     float h = x > WALL ? 0.02 + merlon(x) : -9.0;
     if (abs(x - 0.93) < 0.13) h = 0.34 + merlon(x + 0.02);
     if (abs(x - 1.56) < 0.15) h = 0.27 + merlon(x);
+    // Three screens show the rest of the town wall.
+    if (x > 2.4 && mod(x - 2.4, 1.05) < 0.27) h = 0.12 + 0.24 * hash1(floor((x - 2.4) / 1.05) + 3.0) + merlon(x);
     return h;
 }
 float arm_angle(float age) {
@@ -35,5 +37,6 @@ vec2 pot_at(vec4 shot) {
 float burn(float age) {
     float after = age - SWING - FLIGHT;
     if (after < 0.0) return 1.0;
-    return (1.0 + 0.8 * exp(-after * 5.0)) * exp(-after * 0.42);
+    // A blaze for a few seconds, then embers that take half a minute to die.
+    return (1.0 + 0.8 * exp(-after * 5.0)) * (0.7 * exp(-after * 0.42) + 0.3 * smoothstep(30.0, 6.0, after));
 }

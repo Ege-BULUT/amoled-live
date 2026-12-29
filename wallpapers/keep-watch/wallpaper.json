@@ -14,13 +14,14 @@
   "tags": [
     "medieval",
     "castle",
-    "night"
+    "night",
+    "wide"
   ],
   "poster": 14,
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 90,
-  "glow": 0.9,
+  "glow": 1.2,
   "fps": 30,
   "params": [
     {

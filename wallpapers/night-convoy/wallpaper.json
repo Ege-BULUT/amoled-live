@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "id": "night-convoy",
+  "title": "Night Convoy",
+  "author": "Ege-BULUT",
+  "description": "Nine knots, no lights, and a moon nobody asked for. The signal lamps talk in real Morse. Click a ship and she answers you.",
+  "categories": ["ascii-art"],
+  "styles": ["cinematic", "monochrome"],
+  "tags": ["wide", "ww2", "ships", "sea", "night", "interactive"],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 108,
+  "glow": 0.9,
+  "fps": 20,
+  "poster": 30,
+  "params": [
+    {"name": "moon", "label": "Moonlight", "type": "color", "default": "#bcd0e8"},
+    {"name": "lamp", "label": "Signal lamps", "type": "color", "default": "#ffab4a"},
+    {"name": "cloud", "label": "Cloud", "type": "float", "default": 0.5, "min": 0.0, "max": 1.0},
+    {"name": "swell", "label": "Swell", "type": "float", "default": 1.0, "min": 0.0, "max": 2.5},
+    {"name": "morse", "label": "Signalling speed", "type": "float", "default": 1.0, "min": 0.5, "max": 1.5}
+  ]
+}

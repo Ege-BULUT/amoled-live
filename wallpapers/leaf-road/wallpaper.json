@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "leaf-road",
+  "title": "Leaf Road",
+  "author": "Ege-BULUT",
+  "description": "Leafcutters carry a garden home one piece at a time and walk back underneath for more. Put your pointer in the way and they halt and queue, until they decide it is only a twig.",
+  "categories": ["ascii-art", "nature"],
+  "styles": ["cinematic"],
+  "tags": ["wide", "ants", "insects", "colorful", "leaves", "interactive"],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 108,
+  "paper": 0.2,
+  "glow": 0.15,
+  "fps": 30,
+  "poster": 7,
+  "params": [
+    {"name": "pace", "label": "Pace", "type": "float", "default": 1.0, "min": 0.2, "max": 2.5},
+    {"name": "crowd", "label": "Traffic", "type": "float", "default": 1.0, "min": 0.4, "max": 1.5},
+    {"name": "petals", "label": "Petals among the leaves", "type": "float", "default": 0.55, "min": 0.0, "max": 1.0},
+    {"name": "leaf", "label": "Leaves", "type": "color", "default": "#4fd12c"},
+    {"name": "bloom", "label": "Petals", "type": "color", "default": "#ff2a8a"}
+  ]
+}

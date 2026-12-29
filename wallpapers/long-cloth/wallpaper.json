@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "id": "long-cloth",
+  "title": "Long Cloth",
+  "author": "Ege-BULUT",
+  "description": "A war told in wool on a strip of cloth too long for any wall. It draws past a stitch at a time, and your pointer is the candle you read it by.",
+  "categories": ["ascii-art"],
+  "styles": ["cinematic"],
+  "tags": ["wide", "medieval", "war", "embroidery", "colorful", "interactive"],
+  "license": "CC-BY-4.0",
+  "draws": "cells",
+  "rows": 108,
+  "paper": 0.3,
+  "fps": 24,
+  "poster": 9,
+  "params": [
+    {"name": "drift", "label": "Drift", "type": "float", "default": 1.0, "min": -3.0, "max": 3.0},
+    {"name": "breeze", "label": "Breeze", "type": "float", "default": 1.0, "min": 0.0, "max": 2.5},
+    {"name": "candle", "label": "Candlelight", "type": "float", "default": 1.0, "min": 0.0, "max": 2.0},
+    {"name": "madder", "label": "Madder red", "type": "color", "default": "#d8352a"},
+    {"name": "woad", "label": "Woad blue", "type": "color", "default": "#3a6fe0"}
+  ]
+}
