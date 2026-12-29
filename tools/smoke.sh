@@ -42,6 +42,8 @@ if [ $gallery ]; then
 fi
 "$amoled" set "$visor" >> "$log" 2>&1 || fail "set"
 "$amoled" run >> "$log" 2>&1 & pid=$!
+# A sleeping Mac has no screens to put a window on. This wakes them, it does not unlock.
+[ "$(uname)" = Darwin ] && caffeinate -u -t 15 &
 sleep 4; alive "player"
 if [ "$(uname)" = Darwin ]; then
   # Every screen has a wallpaper window of exactly its size.
