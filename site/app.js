@@ -39,7 +39,7 @@ async function refresh() {
     Object.assign(state, { saved: { ...s.saved, ...Object.fromEntries(tried) }, applied: s.applied, enabled: s.enabled, autostart: s.autostart });
     Object.assign(state, { screens: s.screens ?? [], span: !!s.span, backup: s.backup ?? null });
     if (!state.screens.some(x => x.name === state.target)) state.target = null;
-    Object.assign(state, { autoUpdate: s.auto_update, welcomed: s.welcomed, version: s.version });
+    Object.assign(state, { autoUpdate: s.auto_update, welcomed: s.welcomed, version: s.version, lock: s.lock });
   } else {
     state.favorites = new Set(JSON.parse(localStorage.favorites ?? '[]'));
   }
@@ -167,25 +167,26 @@ function screensBar() {
   const map = h('div', { className: 'map', style: `width:${width}px;height:${height}px` }, ...state.screens.map((s, i) => {
     const [x, y, w, hh] = [(s.rect[0] - left) * zoom, (s.rect[1] - top) * zoom, s.rect[2] * zoom, s.rect[3] * zoom];
     // A phone screen without a wallpaper from here shows the person's own picture.
+    const lock = s.name === 'lock', label = state.backup || lock ? t(s.name) : '';
     const own = state.backup && (!s.on || !state.enabled || (s.own ?? state.applied ?? '*') === '*');
-    const shown = state.enabled && (s.own ?? state.applied), wide = state.span && !s.own;
+    const shown = state.enabled && (s.own ?? state.applied), wide = state.span && !s.own && !lock;
     const picture = own ? (state.backup.home ? `background-image:url("b/${s.name === 'lock' && state.backup.lock ? 'lock' : 'home'}");` : '')
       : shown ? `background-image:url("t/${shown}.jpg");` + (wide
       ? `background-size:${16 * cover}px ${9 * cover}px;background-position:${(width - 16 * cover) / 2 - x}px ${(height - 9 * cover) / 2 - y}px;` : '') : '';
     return h('button', {
-      type: 'button', 'aria-pressed': String(state.target === s.name), 'aria-label': state.backup ? t(s.name) : `${t('screen', i + 1)}, ${s.size.join(' × ')}`, title: s.size.join(' × '),
+      type: 'button', 'aria-pressed': String(state.target === s.name), 'aria-label': label || `${t('screen', i + 1)}, ${s.size.join(' × ')}`, title: s.size.join(' × '),
       style: `left:${x}px;top:${y}px;width:${w}px;height:${hh}px;${picture}`,
       onclick: () => { state.target = state.target === s.name ? null : s.name; render(); renderPanel(); },
-    }, h('b', {}, state.backup ? t(s.name) : String(i + 1)));
+    }, h('b', { className: lock ? 'lock' : '' }, label || String(i + 1)));
   }));
   const target = state.screens.find(s => s.name === state.target);
   if (state.backup) return phoneBar(map, target);
   return h('div', { className: 'screens' }, map, h('div', {},
-    h('p', {}, target ? t('toScreen', state.screens.indexOf(target) + 1) : t('toAll')),
+    h('p', {}, target ? t(target.name === 'lock' ? 'toLockOnly' : 'toScreen', state.screens.indexOf(target) + 1) : t('toAll')),
     target ? h('p', {},
       h('button', { type: 'button', className: 'link soft', onclick: () => { state.target = null; render(); renderPanel(); } }, t('allScreens')),
       target.own && h('button', { type: 'button', className: 'link soft', onclick: () => update(() => api('follow', { screen: target.name })) }, t('follow')))
-      : h('label', { className: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: state.span, onchange: e => update(() => api('span', { on: e.target.checked })) }), t('span'))));
+      : state.screens.filter(s => s.name !== 'lock').length > 1 && h('label', { className: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: state.span, onchange: e => update(() => api('span', { on: e.target.checked })) }), t('span'))));
 }
 
 // The phone's two screens, and the way back to the person's own wallpaper.
@@ -536,15 +537,21 @@ function preferences(first = false) {
     h('input', { type: 'checkbox', role: 'switch', name, checked: on }), h('span', {}, t(label), h('small', {}, t(hint))));
   dialog.replaceChildren(h('form', { method: 'dialog', onsubmit: e => {
     if (e.submitter?.value === 'cancel') return;
-    const { login, updates } = e.target.elements, moved = login && login.checked !== state.autostart;
+    const { login, updates, lock } = e.target.elements, moved = login && login.checked !== state.autostart;
+    const locks = lock && lock.checked !== state.lock.on;
     update(async () => {
       if (moved) await api('autostart', { on: login.checked });
+      if (locks) {
+        await api('lockscreen', { on: lock.checked });
+        if (lock.checked && state.lock.choose) toast(t('lockChoose'));
+      }
       await api('auto_update', { on: updates.checked });
       return true;
     }).then(done => done && first && updates.checked && selfUpdate());
   } }, h('h2', {}, t(first ? 'welcome' : 'settings')), first && h('p', {}, t(state.backup ? 'welcomePhone' : 'welcomeDesktop')),
   // Android starts its own wallpapers, so it reports no such setting.
   state.autostart !== undefined && option('login', 'login', 'loginHint', first || state.autostart),
+  !first && state.lock && option('lock', 'lockOption', state.lock.choose ? 'lockMac' : 'lockWindows', state.lock.on),
   option('updates', 'updates', state.backup ? 'updatesPhone' : 'updatesHint', state.autoUpdate),
   !first && h('p', { className: 'soft' }, t('version', state.version), ' ', h('button', { type: 'button', className: 'link soft', onclick: () => selfUpdate(true) }, t('checkNow'))),
   h('div', { className: 'actions' }, h('button', { className: 'main' }, t(first ? 'start' : 'save')), !first && h('button', { value: 'cancel' }, t('cancel')))));

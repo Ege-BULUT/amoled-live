@@ -15,7 +15,7 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   page.on('console', m => ['error', 'warning'].includes(m.type()) && log.push(m.text()));
   page.on('pageerror', e => log.push('PAGE ' + e.message));
   const index = JSON.parse(fs.readFileSync('dist/index.json'));
-  const store = { installed: [], favorites: [], saved: {}, applied: null, enabled: false, autostart: false, auto_update: true, welcomed: false, version: '1.0.0', span: false, screens: [] }, calls = [];
+  const store = { installed: [], favorites: [], saved: {}, applied: null, enabled: false, autostart: false, auto_update: true, welcomed: false, version: '1.0.0', lock: { on: false, choose: true }, span: false, screens: [] }, calls = [];
   const own = (screen, id) => { store.screens.find(x => x.name === screen).own = id; };
   let delay = 0;
   await page.route('**/*', async r => {
@@ -27,6 +27,10 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
       if (name === 'apply') { store.enabled = true; store.screens.forEach(x => { x.on = true; }); if (d.screen) own(d.screen, d.id); else { store.applied = d.id; store.screens.forEach(x => { x.own = null; }); } }
       if (name === 'auto_update') Object.assign(store, { auto_update: d.on, welcomed: true });
       if (name === 'autostart') store.autostart = d.on;
+      if (name === 'lockscreen') {
+        store.lock.on = d.on;
+        store.screens = d.on ? [{ name: 'One', rect: [0, 0, 1440, 900], size: [2880, 1800], own: null }, { name: 'lock', rect: [1656, 0, 1440, 900], size: [2880, 1800], own: null }] : [];
+      }
       if (name === 'update') return r.fulfill({ json: { state: 'ready', version: '1.1.0' } });
       if (name === 'follow') own(d.screen, null);
       if (name === 'backup') Object.assign(store.backup, { saved: true, fresh: true, home: true });
@@ -80,6 +84,12 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   await page.locator('#settings').click(); await page.locator('dialog [name=updates]').uncheck(); await shot('settings');
   await page.locator('dialog .main').click(); await page.waitForTimeout(300);
   check('updates can be switched off', store.auto_update === false);
+  await page.locator('#settings').click(); await page.locator('dialog [name=lock]').check(); await page.locator('dialog .main').click(); await page.waitForTimeout(400);
+  check('the lock screen stands on the map, and a Mac says where to choose it', store.lock.on && await page.locator('.map button').count() === 2 && !await page.locator('.screens .switch').count() && (await page.locator('#toast').textContent()).includes('amoled-live'));
+  await page.locator('.map button').nth(1).click(); await shot('lockscreen');
+  check('and can have a wallpaper of its own', (await page.locator('.screens').textContent()).includes('kilit ekranına'));
+  await page.locator('#settings').click(); await page.locator('dialog [name=lock]').uncheck(); await page.locator('dialog .main').click(); await page.waitForTimeout(400);
+  check('switched off, it leaves the map', !store.lock.on && !await page.locator('.map').count());
   calls.length = 0;
   await tile('widow-walk').click(); await page.waitForTimeout(300);
   check('click on not installed does not apply', !calls.length);

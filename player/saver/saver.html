@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<style>html, body, canvas { display: block; margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; cursor: none; }</style>
+<canvas></canvas>
+<script type="module">
+import { Engine, unpack } from './engine.js';
+const load = async name => { const r = await fetch(name); if (!r.ok) throw new Error(name); return r; };
+const files = await unpack(await (await load('wallpaper.amoled')).arrayBuffer());
+const settings = await (await load('settings.json')).json();
+const engine = window.engine = new Engine(document.querySelector('canvas'));
+await engine.load(JSON.parse(new TextDecoder().decode(files['wallpaper.json'])), files, settings);
+engine.start();
+</script>

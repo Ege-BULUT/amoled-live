@@ -65,5 +65,12 @@ fi
 "$amoled" pause; sleep 1; alive "pause"; "$amoled" resume; sleep 1; alive "resume"
 kill "$pid"; wait "$pid" 2>/dev/null
 echo "ok   desktop player"
+# The lock screen's program, started the way Windows does it. MSYS would turn /s into a path.
+saver="$AMOLED_HOME/amoled-live.scr"
+cp "$amoled" "$saver"
+MSYS2_ARG_CONV_EXCL='*' "$saver" /s >> "$log" 2>&1 & pid=$!
+sleep 4; alive "screen saver"
+kill "$pid"; wait "$pid" 2>/dev/null
+echo "ok   screen saver"
 [ -s "$log" ] && cat "$log"
 rm -rf "$AMOLED_HOME" || true # on Windows the webview may still hold its files

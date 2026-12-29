@@ -41,7 +41,7 @@ pub struct Config {
 impl Config {
     /// Is there anything to show?
     pub fn has_any(&self) -> bool {
-        self.wallpaper.is_some() || !self.screens.is_empty()
+        self.wallpaper.is_some() || self.screens.keys().any(|name| name != crate::lockscreen::NAME)
     }
 }
 

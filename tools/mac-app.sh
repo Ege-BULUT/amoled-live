@@ -33,4 +33,24 @@ program=$1
 # The desktop player is a second app inside the first, without a Dock icon.
 bundle "$2/Contents/Helpers/amoled-player.app" com.egebulut.amoledlive.player "<key>LSUIElement</key><true/>
 "
+# The screen saver, which macOS also plays behind the lock screen. Its host needs arm64e.
+saver="$2/Contents/Resources/amoled-live.saver"
+rm -rf "$saver" && mkdir -p "$saver/Contents/MacOS" "$saver/Contents/Resources"
+clang -fobjc-arc -Wall -Werror -Os -bundle -arch arm64e -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
+  -framework ScreenSaver -framework WebKit -framework AppKit "$here/../player/saver/Saver.m" -o "$saver/Contents/MacOS/amoled-saver"
+cp "$here/../player/saver/saver.html" "$here/../site/engine.js" "$here/../site/font.png" "$saver/Contents/Resources/"
+cat > "$saver/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>amoled-live</string>
+<key>CFBundleIdentifier</key><string>com.egebulut.amoledlive.saver</string>
+<key>CFBundleExecutable</key><string>amoled-saver</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
+<key>NSPrincipalClass</key><string>AmoledSaver</string>
+</dict></plist>
+PLIST
+codesign --force --sign - "$saver"
 bundle "$2" com.egebulut.amoledlive ""

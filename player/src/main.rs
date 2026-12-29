@@ -4,6 +4,7 @@ mod config;
 mod format;
 mod gallery;
 mod gpu;
+mod lockscreen;
 mod media;
 mod pack;
 mod player;
@@ -133,8 +134,16 @@ enum Command {
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
+    /// Play the wallpaper on the lock screen too: on or off (macOS and Windows)
+    Lockscreen {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// Draw the desktop wallpaper until stopped
     Run,
+    /// Fill every screen with the lock screen's wallpaper until a key or the mouse moves
+    #[command(hide = true)]
+    Saver,
 }
 
 #[derive(clap::Args)]
@@ -190,6 +199,15 @@ fn parse_params(w: &Wallpaper, pairs: &[String]) -> Result<Overrides, String> {
 
 fn main() {
     config::own(); // before anything can move it
+    // Windows starts a screen saver as `amoled-live.scr /s`. /p and /c, a small preview and a settings window, show nothing.
+    if config::own().extension().is_some_and(|e| e.eq_ignore_ascii_case("scr")) {
+        // It lies in the settings folder. SAFETY: no other thread runs yet.
+        unsafe { std::env::set_var("AMOLED_HOME", config::own().parent().unwrap()) };
+        if std::env::args().nth(1).is_some_and(|a| a.to_lowercase().starts_with("/s")) {
+            _ = player::run(player::Source::Saver).inspect_err(|e| eprintln!("error: {e}"));
+        }
+        return;
+    }
     let result = match Cli::parse().command.unwrap_or(Command::App { again: false }) {
         Command::App { again } => app::run(again),
         Command::Update => update::run().map(|found| match found {
@@ -200,8 +218,8 @@ fn main() {
         Command::Check { dir } => check(&dir),
         Command::Render(args) => render(args),
         Command::Preview { dir } => player::run(player::Source::Preview(dir)),
-        Command::Set { dir, rows, params } => set(&dir, rows, &params),
-        Command::Tune { params } => tune(&params),
+        Command::Set { dir, rows, params } => set(&dir, rows, &params).and_then(|_| lockscreen::refresh()),
+        Command::Tune { params } => tune(&params).and_then(|_| lockscreen::refresh()),
         Command::New { id, by, ascii } => new(&id, &by, ascii),
         Command::Remix { from, id, by } => remix(&from, &id, &by),
         Command::Import { file, id, by, rows, size, fps, seconds, pixels } => media::import(&file, size, fps, seconds)
@@ -219,7 +237,9 @@ fn main() {
         Command::Pause => config::edit(|c| c.paused = true),
         Command::Resume => config::edit(|c| c.paused = false),
         Command::Autostart { state } => autostart::set(state == "on"),
+        Command::Lockscreen { state } => lockscreen::set(state == "on"),
         Command::Run => player::run(player::Source::Config),
+        Command::Saver => player::run(player::Source::Saver),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");

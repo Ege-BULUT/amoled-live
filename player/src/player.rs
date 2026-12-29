@@ -4,6 +4,7 @@ use crate::{
     format::{Overrides, Wallpaper},
     gpu::{Gpu, Input, Passes, Scene},
     screens::{Canvas, Place, canvas, places},
+    lockscreen,
     tray::Tray,
 };
 use std::{
@@ -19,7 +20,7 @@ use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
-    window::{Window, WindowId},
+    window::{Window, WindowId, WindowLevel},
 };
 
 #[cfg_attr(target_os = "macos", path = "host/macos.rs")]
@@ -102,6 +103,10 @@ struct Player {
     screens: Vec<Screen>,
     places: Vec<Place>,
     preview: bool,
+    /// The real wallpaper, not a preview or a screen saver.
+    desktop: bool,
+    /// Where the pointer was when the screen saver came up. Moving it ends the show.
+    rest: Option<PhysicalPosition<f64>>,
     source: Source,
     settings: Config,
     stamp: Option<SystemTime>,
@@ -117,15 +122,17 @@ struct Player {
     tray: Option<Tray>,
 }
 
-/// Follow the config file, or show one folder in a normal window.
+/// Follow the config file, show one folder in a normal window, or fill the screens until someone is back.
 pub enum Source {
     Config,
     Preview(PathBuf),
+    Saver,
 }
 
 pub fn run(source: Source) -> Result<(), String> {
     let preview = matches!(source, Source::Preview(_));
-    let lock = if preview { None } else { Some(config::wait_lock("player", true).ok_or("the player is already running")?) };
+    let desktop = matches!(source, Source::Config);
+    let lock = if !desktop { None } else { Some(config::wait_lock("player", true).ok_or("the player is already running")?) };
     #[allow(unused_mut)]
     let mut builder = EventLoop::builder();
     #[cfg(target_os = "macos")]
@@ -146,6 +153,8 @@ pub fn run(source: Source) -> Result<(), String> {
         screens: Vec::new(),
         places: Vec::new(),
         preview,
+        desktop,
+        rest: None,
         source,
         settings: Config::default(),
         stamp: None,
@@ -160,7 +169,10 @@ pub fn run(source: Source) -> Result<(), String> {
         tray: None,
     };
     player.reload();
-    if !preview && !player.settings.enabled {
+    if player.saver() && lockscreen::chosen(&player.settings).is_none() {
+        return Err("no wallpaper to show".into());
+    }
+    if desktop && !player.settings.enabled {
         return Err("the live wallpaper is switched off: turn it on in the app, or use `amoled set`".into());
     }
     events.run_app(&mut player).map_err(|e| e.to_string())?;
@@ -182,21 +194,25 @@ fn update() {
     }
 }
 
-fn newest(dir: &Path) -> Option<SystemTime> {
+pub fn newest(dir: &Path) -> Option<SystemTime> {
     std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| modified(&f.path())).max()
 }
 
 impl Player {
+    fn saver(&self) -> bool {
+        matches!(self.source, Source::Saver)
+    }
+
     fn replaced(&self) -> bool {
         let (program, start) = &self.program;
-        !self.preview && modified(program).is_some_and(|now| Some(now) != *start)
+        self.desktop && modified(program).is_some_and(|now| Some(now) != *start)
     }
 
     /// Reads the settings again if they changed.
     fn reload(&mut self) {
         let stamp = match &self.source {
             Source::Preview(dir) => newest(dir),
-            Source::Config => modified(&config::path()),
+            Source::Config | Source::Saver => modified(&config::path()),
         };
         if stamp == self.stamp && stamp.is_some() {
             return;
@@ -204,11 +220,12 @@ impl Player {
         self.stamp = stamp;
         self.settings = match &self.source {
             Source::Preview(dir) => Config { wallpaper: Some(dir.clone()), ..Default::default() },
-            Source::Config => match config::read() {
+            Source::Config | Source::Saver => match config::read() {
                 Ok(settings) => settings,
                 Err(e) => return eprintln!("{e}"), // keep what is running
             },
         };
+        self.settings.paused &= !self.saver();
         if let Some(tray) = &self.tray {
             tray.set_paused(self.settings.paused);
         }
@@ -218,6 +235,12 @@ impl Player {
     /// What the settings want on this screen. The last value: spread with others?
     fn wanted(&self, place: &Place) -> Option<(PathBuf, Option<u32>, Overrides, bool)> {
         let c = &self.settings;
+        if self.saver() {
+            let dir = lockscreen::chosen(c)?;
+            let id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let saved = c.saved.get(&id).cloned().unwrap_or_default();
+            return Some((dir, saved.rows, saved.params, false));
+        }
         if let Some(dir) = c.screens.get(&place.name).filter(|d| d.is_dir()) {
             let id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let saved = c.saved.get(&id).cloned().unwrap_or_default();
@@ -322,11 +345,17 @@ impl Player {
             } else {
                 attributes.with_position(PhysicalPosition::new(x, y)).with_inner_size(PhysicalSize::new(w, h))
             };
-            attributes = host::attributes(attributes, place.position);
+            attributes = if self.desktop {
+                host::attributes(attributes, place.position)
+            } else {
+                attributes.with_active(true).with_window_level(WindowLevel::AlwaysOnTop)
+            };
         }
         let window = Arc::new(events.create_window(attributes).map_err(|e| e.to_string())?);
-        if !self.preview {
+        if self.desktop {
             host::attach(&window);
+        } else if !self.preview {
+            window.set_cursor_visible(false);
         }
         let surface = self.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         if self.gpu.is_none() {
@@ -485,7 +514,7 @@ impl ApplicationHandler for Player {
             places(events)
         };
         self.rebuild(events);
-        if !self.preview && self.tray.is_none() {
+        if self.desktop && self.tray.is_none() {
             let wake = self.wake.clone();
             match Tray::new(move || _ = wake.send_event(())) {
                 Ok(tray) => {
@@ -499,9 +528,17 @@ impl ApplicationHandler for Player {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let saver = self.saver();
         let ours = self.screens.iter_mut().find(|s| s.window.id() == id);
         match event {
             WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } if saver => events.exit(),
+            WindowEvent::CursorMoved { position, .. } if saver => {
+                let rest = *self.rest.get_or_insert(position);
+                if (position.x - rest.x).hypot(position.y - rest.y) > 12.0 {
+                    events.exit();
+                }
+            }
             // Only the preview has a window that a person can move and resize.
             WindowEvent::Resized(_) | WindowEvent::Moved(_) if self.preview => {
                 let mut resized = false;
@@ -534,10 +571,10 @@ impl ApplicationHandler for Player {
         if now - self.checked > Duration::from_millis(300) {
             self.checked = now;
             self.reload();
-            if !self.preview && !self.settings.enabled || self.replaced() {
+            if self.desktop && !self.settings.enabled || self.replaced() {
                 return events.exit();
             }
-            if !self.preview && now > self.update_at {
+            if self.desktop && now > self.update_at {
                 self.update_at = now + Duration::from_secs(24 * 3600);
                 if self.settings.auto_update && self.settings.welcomed {
                     update();
@@ -548,7 +585,7 @@ impl ApplicationHandler for Player {
                 self.places.clear();
                 self.gpu = None;
             }
-            if !self.preview {
+            if self.desktop {
                 for s in &mut self.screens {
                     s.covered = host::covered(&s.window);
                 }

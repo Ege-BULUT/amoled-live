@@ -6,7 +6,7 @@ use crate::{
     autostart,
     config::{self, Config, Saved},
     format::{self, Overrides, Wallpaper},
-    gallery, gpu, pack, update::{self, Found},
+    gallery, gpu, lockscreen, pack, update::{self, Found},
     screens::{Place, places},
 };
 use base64::Engine;
@@ -371,7 +371,7 @@ fn apply(id: &str, screen: Option<&str>) -> Result<(), String> {
         c.paused = false;
         c.enabled = true;
     })?;
-    start_player()
+    if config::load().has_any() { start_player() } else { Ok(()) }
 }
 
 /// Starts `amoled run` on its own, unless it is already there.
@@ -402,9 +402,18 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
         "state" => {
             let c = config::load();
             let name = |dir: &PathBuf| dir.file_name().filter(|_| dir.is_dir()).map(|n| n.to_string_lossy().into_owned());
-            let screens = screens().iter().map(|p| json!({"name": p.name, "rect": p.rect(), "size": p.size, "own": c.screens.get(&p.name).and_then(name)})).collect::<Vec<_>>();
+            let show = |p: &Place| json!({"name": p.name, "rect": p.rect(), "size": p.size, "own": c.screens.get(&p.name).and_then(name)});
+            let places = screens().clone();
+            let mut screens: Vec<_> = places.iter().map(show).collect();
+            // On the map the lock screen stands to the right of the last monitor.
+            let lock = lockscreen::is_on();
+            if let Some(last) = places.last().filter(|_| lock) {
+                let [x, y, w, h] = last.rect();
+                screens.push(json!({"name": lockscreen::NAME, "rect": [x + w * 1.15, y, w, h], "size": last.size, "own": c.screens.get(lockscreen::NAME).and_then(name)}));
+            }
             return Ok(json!({
                 "installed": installed(), "favorites": c.favorites, "saved": c.saved,
+                "lock": lockscreen::CAN.then(|| json!({"on": lock, "choose": cfg!(target_os = "macos")})),
                 "auto_update": c.auto_update, "welcomed": c.welcomed, "version": update::VERSION,
                 "applied": c.wallpaper.as_ref().and_then(name), "enabled": c.enabled && c.has_any(), "span": c.span, "screens": screens, "autostart": autostart::is_on(),
             }));
@@ -476,6 +485,13 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
             }
         }
         "autostart" => autostart::set(input["on"].as_bool() == Some(true))?,
+        "lockscreen" => {
+            let on = input["on"].as_bool() == Some(true);
+            lockscreen::set(on)?;
+            if !on {
+                config::edit(|c| _ = c.screens.remove(lockscreen::NAME))?;
+            }
+        }
         "auto_update" => config::edit(|c| {
             c.auto_update = input["on"].as_bool() == Some(true);
             c.welcomed = true;
@@ -544,6 +560,9 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
             pack::write_folder(&files, &dir)?;
         }
         _ => return Err("unknown request".into()),
+    }
+    if let Err(e) = lockscreen::refresh() {
+        eprintln!("lock screen: {e}");
     }
     Ok(json!({"ok": true}))
 }

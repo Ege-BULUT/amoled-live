@@ -50,6 +50,7 @@ No binary yet? `cd player && cargo build --release`, then use `player/target/rel
 | `player/runtime/*.glsl` | Code placed around every author shader. `lib.glsl` is the helper library |
 | `player/src/player.rs`, `screens.rs`, `src/host/` | Desktop windows, several monitors, pausing, pointer |
 | `player/src/pack.rs` | Packages, signatures, fingerprints. Read its header before touching security |
+| `player/src/lockscreen.rs`, `player/saver/` | The lock screen: a screen saver on macOS (a web view with `site/engine.js`) and on Windows (the player itself) |
 | `player/src/update.rs`, `Update.kt` | Self-update from the signed list of the newest release |
 | `player/src/app.rs`, `tray.rs`, `site/` | The app window, the tray icon, and the page the app shares with the public gallery |
 | `landing/` | The front page of the website. Each section is lit by a real wallpaper from the gallery |
