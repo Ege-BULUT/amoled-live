@@ -66,5 +66,17 @@ jobs:
       - run: |
           cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
           [[ $GITHUB_REF_NAME == *-* ]] && kind=--prerelease || kind=--latest
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes $kind *
-        env: { GH_TOKEN: "${{ github.token }}" }
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$NOTES" $kind *
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            | System | Install | Portable |
+            |---|---|---|
+            | macOS 13 or later | `mac.dmg` | `mac-portable.zip` |
+            | Windows 10 or later | `windows-setup.exe` | `windows-portable.zip` |
+            | Debian and Ubuntu, X11 | `linux.deb` | `linux-portable.zip` |
+            | Android 8 or later | `android.apk` | |
+
+            The programs are not registered with Apple or Microsoft, so both warn the first time you open them. On a Mac, open System Settings, Privacy & Security, and choose Open Anyway. On Windows, choose More info, then Run anyway. Android asks you to allow installs from your browser.
+
+            `SHA256SUMS` lists the checksum of every file.
