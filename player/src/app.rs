@@ -7,10 +7,11 @@ use crate::{
     config::{self, Config, Saved},
     format::{self, Overrides, Wallpaper},
     gallery, gpu, pack,
+    screens::{Place, places},
 };
 use base64::Engine;
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Mutex};
+use std::{borrow::Cow, collections::BTreeMap, fs, path::PathBuf, process::{Command, Stdio}, sync::Mutex};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -41,6 +42,12 @@ fn upload() -> std::sync::MutexGuard<'static, Option<Vec<u8>>> {
     UPLOAD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The monitors, as the window last saw them. Requests run on other threads.
+fn screens() -> std::sync::MutexGuard<'static, Vec<Place>> {
+    static SCREENS: Mutex<Vec<Place>> = Mutex::new(Vec::new());
+    SCREENS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct App {
     window: Option<(WebView, Window)>,
 }
@@ -62,7 +69,7 @@ pub fn run() -> Result<(), String> {
     };
     let _ = config::take_signal();
     let c = config::load();
-    if c.enabled && c.wallpaper.is_some() {
+    if c.enabled && c.has_any() {
         start_player()?; // comes back after Exit in the tray menu
     }
     if autostart::is_on() && std::env::var_os("AMOLED_HOME").is_none() {
@@ -102,6 +109,7 @@ impl ApplicationHandler<String> for App {
         if self.window.is_some() {
             return;
         }
+        *screens() = places(events);
         let attributes = Window::default_attributes()
             .with_title("amoled-live")
             .with_window_icon(icon())
@@ -146,8 +154,18 @@ impl ApplicationHandler<String> for App {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        if let WindowEvent::CloseRequested = event {
-            events.exit();
+        match event {
+            WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::Focused(true) => *screens() = places(events),
+            // The Linux webview does not follow its window by itself.
+            #[cfg(target_os = "linux")]
+            WindowEvent::Resized(size) => {
+                if let Some((view, _)) = &self.window {
+                    let position = winit::dpi::LogicalPosition::new(0, 0).into();
+                    let _ = view.set_bounds(wry::Rect { position, size: size.into() });
+                }
+            }
+            _ => {}
         }
     }
 
@@ -291,34 +309,42 @@ fn file(path: &str) -> Result<(&'static str, Vec<u8>), String> {
     }
 }
 
-/// One change at a time: every request runs on its own thread.
-fn edit(change: impl FnOnce(&mut Config)) -> Result<(), String> {
-    static TURN: Mutex<()> = Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    crate::edit_config(change)
-}
-
 fn installed() -> Vec<Value> {
     let folders = fs::read_dir(config::library()).into_iter().flatten().flatten().map(|e| e.path());
     folders
         .filter_map(|dir| {
+            dir.file_name()?.to_str().filter(|n| format::is_slug(n))?;
             let w = Wallpaper::load(&dir).ok()?;
+            let sha256 = fs::read_to_string(dir.join(gallery::ORIGIN)).ok();
             let time = fs::metadata(&dir).and_then(|m| m.modified()).ok()?;
             let time = time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-            Some(json!({"manifest": w.manifest, "installed": time}))
+            Some(json!({"manifest": w.manifest, "installed": time, "sha256": sha256}))
         })
         .collect()
 }
 
-fn apply(id: &str) -> Result<(), String> {
+fn put(c: &mut Config, id: &str, screen: Option<&str>) {
     let dir = config::library().join(id);
-    let w = Wallpaper::load(&dir)?;
-    w.compile(w.main_pass(w.manifest.rows))?;
-    edit(|c| {
+    if let Some(screen) = screen {
+        c.screens.insert(screen.into(), dir);
+    } else {
         let saved = c.saved.get(id).cloned().unwrap_or_default();
         c.wallpaper = Some(dir);
         c.params = saved.params;
         c.rows = saved.rows;
+    }
+}
+
+/// On one screen, or on all of them.
+fn apply(id: &str, screen: Option<&str>) -> Result<(), String> {
+    let dir = config::library().join(id);
+    let w = Wallpaper::load(&dir)?;
+    w.compile(w.main_pass(w.manifest.rows))?;
+    config::edit(|c| {
+        if screen.is_none() {
+            c.screens.clear();
+        }
+        put(c, id, screen);
         c.paused = false;
         c.enabled = true;
     })?;
@@ -352,14 +378,23 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
     match name {
         "state" => {
             let c = config::load();
-            let applied = c.wallpaper.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+            let name = |dir: &PathBuf| dir.file_name().filter(|_| dir.is_dir()).map(|n| n.to_string_lossy().into_owned());
+            let screens = screens().iter().map(|p| json!({"name": p.name, "rect": p.rect(), "size": p.size, "own": c.screens.get(&p.name).and_then(name)})).collect::<Vec<_>>();
             return Ok(json!({
                 "installed": installed(), "favorites": c.favorites, "saved": c.saved,
-                "applied": applied, "enabled": c.enabled && c.wallpaper.is_some(), "autostart": autostart::is_on(),
+                "applied": c.wallpaper.as_ref().and_then(name), "enabled": c.enabled && c.has_any(), "span": c.span, "screens": screens, "autostart": autostart::is_on(),
             }));
         }
         "install" => gallery::install(id).map(drop)?,
-        "apply" => needs_id().and_then(|_| apply(id))?,
+        "apply" => {
+            needs_id()?;
+            apply(id, input["screen"].as_str())?;
+        }
+        // Back to what the other screens show.
+        "follow" => config::edit(|c| {
+            c.screens.remove(input["screen"].as_str().unwrap_or(""));
+        })?,
+        "span" => config::edit(|c| c.span = input["on"].as_bool() == Some(true))?,
         "tune" => {
             needs_id()?;
             let params: Overrides = serde_json::from_value(input["params"].clone()).map_err(|e| e.to_string())?;
@@ -368,7 +403,7 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
                 return Err("rows must be 24-200".into());
             }
             Wallpaper::load(&dir)?.uniforms(&params)?;
-            edit(|c| {
+            config::edit(|c| {
                 if c.wallpaper.as_ref() == Some(&dir) {
                     c.params = params.clone();
                     c.rows = rows;
@@ -378,7 +413,7 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
         }
         "favorite" => {
             needs_id()?;
-            edit(|c| {
+            config::edit(|c| {
                 c.favorites.retain(|f| f != id);
                 if input["on"].as_bool() == Some(true) {
                     c.favorites.push(id.into());
@@ -391,20 +426,28 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
             fs::create_dir_all(trash.parent().unwrap()).map_err(|e| e.to_string())?;
             let _ = fs::remove_dir_all(&trash);
             fs::rename(&dir, &trash).map_err(|e| e.to_string())?;
-            edit(|c| {
+            config::edit(|c| {
                 if c.wallpaper.as_ref() == Some(&dir) {
                     c.wallpaper = None;
                 }
+                c.screens.retain(|_, d| *d != dir);
             })?;
         }
         "restore" => {
             needs_id()?;
             fs::rename(&trash, &dir).map_err(|e| e.to_string())?;
+            // Back to where it was shown, too.
+            config::edit(|c| {
+                if input["all"].as_bool() == Some(true) {
+                    put(c, id, None);
+                }
+                input["screens"].as_array().into_iter().flatten().filter_map(Value::as_str).for_each(|s| put(c, id, Some(s)));
+            })?;
         }
         "enabled" => {
             let on = input["on"].as_bool() == Some(true);
-            edit(|c| c.enabled = on)?;
-            if on && config::load().wallpaper.is_some() {
+            config::edit(|c| c.enabled = on)?;
+            if on && config::load().has_any() {
                 start_player()?;
             }
         }
@@ -418,7 +461,7 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
             let source: PathBuf = config::library().join(from);
             let source = if source.exists() { source } else { gallery::install(from)? };
             let mut files = format::read_folder(&source)?;
-            let mut m: Value = serde_json::from_slice(&files["wallpaper.json"]).map_err(|e| e.to_string())?;
+            let mut m: Value = serde_json::from_slice(files.get("wallpaper.json").ok_or("this wallpaper is not complete, install it again")?).map_err(|e| e.to_string())?;
             m["remixOf"] = from.into();
             m["id"] = id.into();
             m["title"] = input["title"].clone();
@@ -493,7 +536,17 @@ mod tests {
         assert_eq!(answer("/p/my-visor.amoled", None).status(), 200);
         ask("delete", json!({"id": "visor"})).unwrap();
         assert_eq!(state()["installed"].as_array().unwrap().len(), 1);
-        ask("restore", json!({"id": "visor"})).unwrap();
+        ask("restore", json!({"id": "visor", "all": false, "screens": ["Left"]})).unwrap();
+        assert_eq!(config::load().screens["Left"], config::library().join("visor"));
+        ask("follow", json!({"screen": "Left"})).unwrap();
+        assert!(!config::load().has_any());
+        ask("span", json!({"on": true})).unwrap();
+        assert_eq!(state()["span"], true);
+        // A typo in the settings must not cost the favourites.
+        ask("favorite", json!({"id": "visor", "on": true})).unwrap();
+        fs::write(config::path(), fs::read_to_string(config::path()).unwrap().replace("\"max_fps\": null", "\"max_fps\": \"30\"")).unwrap();
+        ask("span", json!({"on": false})).unwrap();
+        assert!(fs::read_to_string(config::dir().join("config.json.broken")).unwrap().contains("visor"));
         assert_eq!(state()["installed"].as_array().unwrap().len(), 2);
         for bad in ["../../etc", "a/b", "..", ""] {
             assert!(ask("delete", json!({"id": bad})).is_err(), "{bad}");

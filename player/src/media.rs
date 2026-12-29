@@ -131,6 +131,16 @@ pub fn import(path: &Path, max_side: u32, fps: u32, max_seconds: f32) -> Result<
     let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let open = || std::fs::File::open(path).map(std::io::BufReader::new).map_err(|e| format!("{}: {e}", path.display()));
     let bad = |e: image::ImageError| format!("{}: {e}", path.display());
+    // Many files have the wrong extension, and phones store photos sideways with a note.
+    let still = || -> Result<Vec<image::RgbaImage>, String> {
+        use image::ImageDecoder;
+        let reader = image::ImageReader::new(open()?).with_guessed_format().map_err(|e| e.to_string())?;
+        let mut decoder = reader.into_decoder().map_err(bad)?;
+        let turned = decoder.orientation().map_err(bad)?;
+        let mut picture = image::DynamicImage::from_decoder(decoder).map_err(bad)?;
+        picture.apply_orientation(turned);
+        Ok(vec![picture.to_rgba8()])
+    };
     let frames: Vec<image::RgbaImage> = match extension.as_str() {
         "gif" => sample(image::codecs::gif::GifDecoder::new(open()?).map_err(bad)?.into_frames(), fps, limit)?,
         "webp" => {
@@ -138,18 +148,20 @@ pub fn import(path: &Path, max_side: u32, fps: u32, max_seconds: f32) -> Result<
             if decoder.has_animation() {
                 sample(decoder.into_frames(), fps, limit)?
             } else {
-                vec![image::open(path).map_err(bad)?.to_rgba8()]
+                still()?
             }
         }
         "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" => return video(path, max_side, fps, limit),
-        _ => vec![image::open(path).map_err(bad)?.to_rgba8()],
+        _ => still()?,
     };
     let (w, h) = frames.first().ok_or("no frames found")?.dimensions();
     let scale = (max_side as f32 / w.max(h) as f32).min(1.0);
     let size = |n: u32| ((n as f32 * scale) as u32).max(2);
     let (width, height) = (size(w), size(h));
     let mut raw = Vec::new();
-    for frame in &frames {
+    // A long animation is cut where the format ends, as the app does for video.
+    let frames = &frames[..frames.len().min((MAX_RAW / (width * height * 2) as usize).max(1))];
+    for frame in frames {
         for p in image::imageops::resize(frame, width, height, FilterType::Triangle).pixels() {
             // Transparent areas become black: on an AMOLED screen that is "off".
             let c = |i: usize| p.0[i] as u32 * p.0[3] as u32 / 255;

@@ -6,15 +6,30 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON}, WindowsAndMessaging::*},
 };
 use winit::platform::windows::WindowAttributesExtWindows;
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle, Win32WindowHandle};
 use winit::window::{Window, WindowAttributes};
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-pub fn attributes(a: WindowAttributes) -> WindowAttributes {
-    a.with_skip_taskbar(true)
+/// Born as a child of the desktop layer, because winit puts back the window style it
+/// knows whenever it shows a window.
+pub fn attributes(a: WindowAttributes, position: (i32, i32)) -> WindowAttributes {
+    let parent = layer();
+    let mut at = POINT { x: position.0, y: position.1 };
+    unsafe { MapWindowPoints(null_mut(), parent, &mut at, 1) };
+    let a = a.with_skip_taskbar(true).with_position(winit::dpi::PhysicalPosition::new(at.x, at.y));
+    match std::num::NonZeroIsize::new(parent as isize) {
+        // SAFETY: a window of Explorer. If it goes away, ours is destroyed with it and the player opens another.
+        Some(parent) => unsafe { a.with_parent_window(Some(RawWindowHandle::Win32(Win32WindowHandle::new(parent)))) },
+        None => a,
+    }
+}
+
+/// False while Explorer restarts and there is no desktop to draw on.
+pub fn ready() -> bool {
+    unsafe { !FindWindowW(wide("Progman").as_ptr(), null()).is_null() }
 }
 
 fn hwnd(window: &Window) -> Option<HWND> {
@@ -51,15 +66,7 @@ fn layer() -> HWND {
 
 pub fn attach(window: &Window) {
     let Some(hwnd) = hwnd(window) else { return };
-    unsafe {
-        let parent = layer();
-        let mut r: RECT = std::mem::zeroed();
-        GetWindowRect(hwnd, &mut r);
-        MapWindowPoints(null_mut(), parent, (&mut r as *mut RECT).cast::<POINT>(), 2);
-        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_CHILD | WS_VISIBLE) as isize);
-        SetParent(hwnd, parent);
-        SetWindowPos(hwnd, HWND_BOTTOM, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
-    }
+    unsafe { SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
 }
 
 pub fn pointer(_scale: f64) -> Option<((f64, f64), bool)> {

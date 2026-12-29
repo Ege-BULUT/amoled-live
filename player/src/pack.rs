@@ -168,11 +168,15 @@ fn verify_with(public: &str, data: &[u8], signature: &str) -> Result<(), String>
 
 /// Write unpacked source files into a folder.
 pub fn write_folder(files: &Files, dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // Built aside and then renamed, so a full disk never leaves half a wallpaper behind.
+    let aside = dir.with_extension("new");
+    let _ = std::fs::remove_dir_all(&aside);
+    std::fs::create_dir_all(&aside).map_err(|e| format!("{}: {e}", aside.display()))?;
     for (name, bytes) in files {
-        std::fs::write(dir.join(name), bytes).map_err(|e| format!("{name}: {e}"))?;
+        std::fs::write(aside.join(name), bytes).map_err(|e| format!("{name}: {e}"))?;
     }
-    Ok(())
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::rename(&aside, dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 #[cfg(test)]

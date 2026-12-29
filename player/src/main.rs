@@ -8,6 +8,7 @@ mod media;
 mod pack;
 mod player;
 mod publish;
+mod screens;
 mod tray;
 
 use clap::{Parser, Subcommand};
@@ -203,8 +204,8 @@ fn main() {
             gallery::build(&source, &out, likes.as_deref(), std::env::var("AMOLED_SIGNING_KEY").ok())
         }
         Command::Keygen { secret } => keygen(&secret),
-        Command::Pause => edit_config(|c| c.paused = true),
-        Command::Resume => edit_config(|c| c.paused = false),
+        Command::Pause => config::edit(|c| c.paused = true),
+        Command::Resume => config::edit(|c| c.paused = false),
         Command::Autostart { state } => autostart::set(state == "on"),
         Command::Run => player::run(player::Source::Config),
     };
@@ -212,12 +213,6 @@ fn main() {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
-}
-
-fn edit_config(change: impl FnOnce(&mut config::Config)) -> Result<(), String> {
-    let mut c = config::load();
-    change(&mut c);
-    config::save(&c)
 }
 
 fn set(dir: &std::path::Path, rows: Option<u32>, params: &[String]) -> Result<(), String> {
@@ -228,11 +223,12 @@ fn set(dir: &std::path::Path, rows: Option<u32>, params: &[String]) -> Result<()
     w.compile(w.main_pass(rows.or(w.manifest.rows)))?;
     let params = parse_params(&w, params)?;
     let dir = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
-    edit_config(|c| {
+    config::edit(|c| {
         c.wallpaper = Some(dir);
         c.params = params;
         c.rows = rows;
         c.paused = false;
+        c.enabled = true;
     })?;
     println!("{} is set. `amoled run` shows it if the player is not running yet.", w.manifest.title);
     Ok(())
@@ -364,7 +360,7 @@ fn keygen(path: &std::path::Path) -> Result<(), String> {
 fn tune(params: &[String]) -> Result<(), String> {
     let dir = config::load().wallpaper.ok_or("no wallpaper is set")?;
     let new = parse_params(&Wallpaper::load(&dir)?, params)?;
-    edit_config(|c| c.params.extend(new))
+    config::edit(|c| c.params.extend(new))
 }
 
 /// Seconds east of UTC.

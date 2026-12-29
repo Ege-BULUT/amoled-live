@@ -1,7 +1,7 @@
 // Draws the character grid. This is the only full-resolution work an ASCII
 // wallpaper does: two texture reads per pixel, and none for the blank cells.
 void main() {
-    vec2 at = (gl_FragCoord.xy - G[3].xy) / G[3].zw;
+    vec2 at = (gl_FragCoord.xy + G[4].zw - G[3].xy) / G[3].zw;
     vec4 c = texelFetch(sampler2D(al_a, al_s), ivec2(floor(at)), 0);
     float id = floor(c.a * 255.0 + 0.5) - 32.0;
     vec3 rgb = vec3(0.0);

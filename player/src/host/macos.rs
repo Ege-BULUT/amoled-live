@@ -5,8 +5,12 @@ use objc2_foundation::MainThreadMarker;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowAttributes};
 
-pub fn attributes(a: WindowAttributes) -> WindowAttributes {
+pub fn attributes(a: WindowAttributes, _: (i32, i32)) -> WindowAttributes {
     a
+}
+
+pub fn ready() -> bool {
+    true
 }
 
 /// Under the icons, on every space, invisible to the mouse and to Mission Control.
@@ -26,7 +30,6 @@ pub fn attach(window: &Window) {
                 | NSWindowCollectionBehavior::Stationary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
-        window.orderBack(None);
     }
 }
 

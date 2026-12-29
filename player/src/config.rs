@@ -24,10 +24,21 @@ pub struct Config {
     pub paused: bool,
     /// False tells a running player to quit.
     pub enabled: bool,
+    /// Spread one wallpaper over all screens that have none of their own.
+    pub span: bool,
+    /// Screens with a wallpaper of their own, by name. Its sliders are in `saved`.
+    pub screens: BTreeMap<String, PathBuf>,
     pub favorites: Vec<String>,
     pub saved: BTreeMap<String, Saved>,
     /// Another gallery: an https address or a local folder.
     pub gallery: Option<String>,
+}
+
+impl Config {
+    /// Is there anything to show?
+    pub fn has_any(&self) -> bool {
+        self.wallpaper.is_some() || !self.screens.is_empty()
+    }
 }
 
 impl Default for Config {
@@ -39,6 +50,8 @@ impl Default for Config {
             max_fps: None,
             paused: false,
             enabled: true,
+            span: false,
+            screens: BTreeMap::new(),
             favorites: Vec::new(),
             saved: BTreeMap::new(),
             gallery: None,
@@ -111,11 +124,35 @@ pub fn path() -> PathBuf {
     dir().join("config.json")
 }
 
-pub fn load() -> Config {
-    fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+pub fn read() -> Result<Config, String> {
+    match fs::read_to_string(path()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(format!("{}: {e}", path().display())),
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path().display())),
+    }
 }
 
-pub fn save(config: &Config) -> Result<(), String> {
+pub fn load() -> Config {
+    read().unwrap_or_default()
+}
+
+/// Change the settings. The app, the player and the command line may all do this at once.
+pub fn edit(change: impl FnOnce(&mut Config)) -> Result<(), String> {
+    fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+    let turn = fs::File::create(dir().join("config.lock")).map_err(|e| e.to_string())?;
+    turn.lock().map_err(|e| e.to_string())?;
+    let mut config = read().unwrap_or_else(|e| {
+        // Start over, but never throw away favourites and sliders because of a typo.
+        let kept = dir().join("config.json.broken");
+        eprintln!("{e}\nStarting with new settings. The old file is kept as {}", kept.display());
+        let _ = fs::rename(path(), kept);
+        Config::default()
+    });
+    change(&mut config);
+    save(&config)
+}
+
+fn save(config: &Config) -> Result<(), String> {
     let write = || {
         fs::create_dir_all(dir())?;
         // Rename, so the player never reads half a file.

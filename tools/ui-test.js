@@ -1,0 +1,168 @@
+// Drives the page in a real browser against a stand-in for the desktop app.
+// Needs dist/ (amoled index) and Playwright:
+//   PLAYWRIGHT=/path/to/playwright/index.js CHROMIUM=/path/to/chromium node tools/ui-test.js [screenshot folder]
+import fs from 'node:fs';
+import path from 'node:path';
+
+const { chromium } = (await import(process.env.PLAYWRIGHT ?? 'playwright')).default;
+const shots = process.argv[2];
+const read = p => ['dist', 'site'].map(root => path.join(root, p)).find(f => fs.existsSync(f));
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', jpg: 'image/jpeg', png: 'image/png', woff2: 'font/woff2' };
+(async () => {
+  const b = await chromium.launch({ executablePath: process.env.CHROMIUM, args: process.platform === 'darwin' ? ['--use-angle=metal'] : [] });
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 860 }, locale: 'tr-TR' });
+  const page = await ctx.newPage(), log = [];
+  page.on('console', m => ['error', 'warning'].includes(m.type()) && log.push(m.text()));
+  page.on('pageerror', e => log.push('PAGE ' + e.message));
+  const index = JSON.parse(fs.readFileSync('dist/index.json'));
+  const store = { installed: [], favorites: [], saved: {}, applied: null, enabled: false, autostart: false, span: false, screens: [] }, calls = [];
+  const own = (screen, id) => { store.screens.find(x => x.name === screen).own = id; };
+  let delay = 0;
+  await page.route('**/*', async r => {
+    const u = new URL(r.request().url()), p = u.pathname.slice(1) || 'index.html';
+    if (p.startsWith('api/')) {
+      const name = p.slice(4), d = JSON.parse(u.searchParams.get('d')); if (name !== 'state') calls.push([name, d]);
+      if (name === 'state') return r.fulfill({ json: store });
+      if (name === 'install') store.installed.push({ manifest: index.wallpapers.find(w => w.manifest.id === d.id).manifest, installed: 1 });
+      if (name === 'apply') { store.enabled = true; if (d.screen) own(d.screen, d.id); else { store.applied = d.id; store.screens.forEach(x => { x.own = null; }); } }
+      if (name === 'follow') own(d.screen, null);
+      if (name === 'span') store.span = d.on;
+      if (name === 'remix') return r.fulfill({ status: 400, body: 'that name is taken' });
+      if (name === 'favorite') store.favorites = store.favorites.filter(f => f !== d.id).concat(d.on ? [d.id] : []);
+      if (name === 'delete') { store.gone = store.installed.find(w => w.manifest.id === d.id); store.installed = store.installed.filter(w => w !== store.gone); if (store.applied === d.id) store.applied = null; store.screens.forEach(x => { if (x.own === d.id) x.own = null; }); }
+      if (name === 'restore') { store.installed.push(store.gone); if (d.all) store.applied = d.id; d.screens.forEach(x => own(x, d.id)); }
+      if (name === 'tune') store.saved[d.id] = { params: d.params, rows: d.rows };
+      return r.fulfill({ json: { ok: true } });
+    }
+    if (p === 'index.json' && delay) await new Promise(r => setTimeout(r, delay));
+    const f = read(p);
+    return f ? r.fulfill({ body: fs.readFileSync(f), contentType: types[p.split('.').pop()] ?? 'application/octet-stream' }) : r.fulfill({ status: 404, body: 'nope' });
+  });
+  let failed = 0;
+  const check = (name, ok) => { if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', name); };
+  const shot = name => shots && page.screenshot({ path: `${shots}/${name}.png` });
+  const count = s => page.locator(s).count();
+  await page.goto('http://amoled.localhost/');
+  await page.waitForSelector('.tile'); await page.waitForTimeout(1500);
+  check('13 tiles', await count('.tile') === 13);
+  // every wallpaper must compile and draw in WebGL
+  const drawn = await page.evaluate(async list => {
+    const { Engine, unpack } = await import('./engine.js'); const out = [];
+    const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;width:640px;height:360px;left:0;top:0'; document.body.append(c);
+    const e = new Engine(c);
+    for (const w of list) {
+      try {
+        await e.load(w.manifest, await unpack(await (await fetch(`p/${w.manifest.id}.amoled`)).arrayBuffer(), w.sha256));
+        for (let i = 0; i < 90; i++) e.draw(1 / 30);
+        const px = new Uint8Array(c.width * c.height * 4); e.gl.readPixels(0, 0, c.width, c.height, e.gl.RGBA, e.gl.UNSIGNED_BYTE, px);
+        const lit = px.filter((v, i) => i % 4 < 3 && v > 40).length, err = e.gl.getError();
+        out.push([w.manifest.id, lit, err]);
+      } catch (x) { out.push([w.manifest.id, 'ERR ' + x.message.slice(0, 200)]); }
+    }
+    c.remove(); return out;
+  }, index.wallpapers);
+  for (const d of drawn) if (typeof d[1] === 'string' || d[1] < 200 || d[2]) console.log('FAIL webgl', d.join(' '));
+  check('all draw in WebGL', drawn.every(d => d[1] > 200 && !d[2]));
+  const tile = id => page.locator(`.tile[data-id="${id}"]`);
+  await tile('widow-walk').click(); await page.waitForTimeout(300);
+  check('click on not installed does not apply', !calls.length);
+  await page.locator('#panel .main').click(); await page.waitForTimeout(500);
+  check('installed has green frame', await count('.tile.owned') === 1);
+  await tile('widow-walk').click(); await page.waitForTimeout(400);
+  check('click on installed applies', store.applied === 'widow-walk');
+  await tile('visor').click({ button: 'right' }); await page.waitForTimeout(150);
+  await shot('menu');
+  check('menu for not installed', (await page.locator('#menu button').allTextContents()).join('|') === 'Yükle|Favorilere ekle|Remix yap');
+  await page.locator('#menu button', { hasText: 'Favorilere' }).click(); await page.waitForTimeout(300);
+  await page.locator('#tabs button', { hasText: 'Favoriler' }).click();
+  check('favorites tab', await count('.tile') === 1);
+  await tile('visor').click({ button: 'right' }); await page.locator('#menu button', { hasText: 'Yükle' }).click(); await page.waitForTimeout(400);
+  await page.locator('#tabs button', { hasText: 'Yüklü' }).click();
+  check('installed from favorites', await count('.tile') === 2);
+  await tile('visor').click({ button: 'right' }); await page.locator('#menu .danger').click(); await page.waitForTimeout(400);
+  check('delete from menu', await count('.tile') === 1);
+  await page.locator('#toast button').click(); await page.waitForTimeout(400);
+  check('undo delete', await count('.tile') === 2);
+  await tile('visor').click(); await page.waitForTimeout(300);
+  await page.locator('#panel input[type=range]').first().fill('60'); await page.waitForTimeout(300);
+  check('canvas size slider saves', store.saved.visor?.rows === 60);
+  await page.locator('#tabs button', { hasText: 'Keşfet' }).click();
+  await page.locator('.mark[data-label=gothic]').click(); check('include', await count('.tile') === 4);
+  await page.locator('.mark[data-label=cathedral]').click({ button: 'right' }); await page.waitForTimeout(200);
+  check('include + exclude shows the rest behind', await count('#wall h2') === 1);
+  await shot('filters');
+  await page.locator('#filters .link').click();
+  await page.fill('#query', 'arachnid'); await page.waitForTimeout(1500);
+  console.log('arachnid ->', await page.locator('.tile').evaluateAll(l => l.map(e => e.dataset.id)));
+  await page.fill('#query', 'soldier in armor'); await page.waitForTimeout(800);
+  console.log('soldier in armor ->', await page.locator('.tile').evaluateAll(l => l.map(e => e.dataset.id)));
+  await page.fill('#query', ''); await page.waitForTimeout(200);
+
+  // --- three monitors
+  store.screens = [[0, 1440, 900], [1440, 1920, 1080], [3360, 1920, 1080]].map(([x, w, h], i) => ({ name: `M${i}`, rect: [x, 0, w, h], size: [w, h], own: null }));
+  store.applied = 'widow-walk'; store.enabled = true;
+  const reopen = async () => { await page.reload(); await page.waitForSelector('.tile'); await page.waitForTimeout(700); };
+  await reopen();
+  check('a map with three screens', await count('.map button') === 3);
+  await page.locator('.map button').nth(1).click();
+  await tile('visor').click(); await page.waitForTimeout(400);
+  check('a wallpaper for one screen only', store.screens[1].own === 'visor' && store.applied === 'widow-walk');
+  check('both are marked as in use', await count('.tile em') === 2);
+  await shot('screens');
+  await tile('visor').click({ button: 'right' }); await page.locator('#menu .danger').click(); await page.waitForTimeout(400);
+  await page.locator('#toast button').click(); await page.waitForTimeout(400);
+  check('undo puts it back on its screen', store.screens[1].own === 'visor' && store.applied === 'widow-walk');
+  await page.locator('.screens .link', { hasText: 'Diğerleriyle' }).click(); await page.waitForTimeout(300);
+  check('a screen follows the others again', store.screens[1].own === null);
+  await page.locator('.map button').nth(1).click();
+  await page.locator('.screens .switch').click(); await page.waitForTimeout(300);
+  check('spread over all screens', store.span === true);
+  await shot('spread');
+
+  // --- things that broke before
+  await tile('moth-lamp').click(); await page.waitForTimeout(300);
+  await page.locator('#panel input[type=range]').first().fill('61');
+  await page.locator('#panel .actions button').last().click(); await page.waitForTimeout(400);
+  check('sliders survive on a wallpaper that is not installed', await page.locator('#panel input[type=range]').first().inputValue() === '61');
+  await page.locator('#panel .foot .link').first().click();
+  await page.locator('dialog input').nth(1).fill('Ayşe'); await page.locator('dialog .main').click(); await page.waitForTimeout(300);
+  check('an error shows inside the open dialog', await page.locator('dialog #toast').isVisible());
+  await page.keyboard.press('Escape');
+  check('previews recover from a lost GPU context', await page.evaluate(async () => {
+    const old = document.querySelector('.stage canvas');
+    old.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+    await new Promise(r => setTimeout(r, 1500));
+    const now = document.querySelector('.stage canvas');
+    return now !== old && !now.getContext('webgl2').isContextLost();
+  }));
+  check('state.glsl sees a new click', await page.evaluate(async () => {
+    const { Engine } = await import('./engine.js'), ages = [];
+    const e = new Engine(document.createElement('canvas'));
+    Object.assign(e, { manifest: { params: [], fps: 30, scale: 1 }, data: { set: v => v.length === 12 && ages.push([v[10], v[11]]) }, uniforms: null, clickAge: 1e6, time: 0, pass() {}, rows: null });
+    e.gl.bufferData = () => {};
+    e.canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0 }));
+    e.draw(1 / 30); e.draw(1 / 30);
+    return ages[0][0] < ages[0][1] && ages[1][0] >= ages[1][1];
+  }));
+  delay = 3000;
+  await page.reload(); await page.waitForTimeout(1200);
+  check('installed wallpapers show before a slow gallery answers', await count('.tile.owned') === store.installed.length);
+  delay = 0;
+  store.installed[0].sha256 = 'older'; await reopen();
+  await tile(store.installed[0].manifest.id).click(); await page.waitForTimeout(300);
+  check('an update is offered', await page.locator('#panel .actions button', { hasText: 'Güncelle' }).count() === 1);
+
+  // --- phone
+  await page.setViewportSize({ width: 390, height: 844 }); store.screens = [];
+  await reopen();
+  check('a phone starts with the wall, not the panel', !await page.locator('#panel').isVisible());
+  check('no file button without a way to send files', !await page.locator('#make').isVisible());
+  await tile('visor').click(); await page.waitForTimeout(400); await shot('phone');
+  await page.locator('.close').click();
+  check('the panel closes on a phone', !await page.locator('#panel').isVisible());
+
+  check('no errors in the console', !log.filter(l => !/context|WebGL|400/i.test(l)).length);
+  if (log.length) console.log(log);
+  await b.close();
+  process.exit(failed ? 1 : 0);
+})();

@@ -52,7 +52,7 @@ impl Tray {
         while let Ok(id) = self.clicks.try_recv() {
             let done = match id.as_str() {
                 "open" => open_app(),
-                "pause" => crate::edit_config(|c| c.paused = !c.paused),
+                "pause" => config::edit(|c| c.paused = !c.paused),
                 _ => {
                     // The window goes too. `enabled` stays as it is: the wallpaper is
                     // back when the app is opened again.

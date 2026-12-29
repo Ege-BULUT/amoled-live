@@ -2,7 +2,7 @@
 // Shared by every platform. Naga turns the assembled source into Metal, HLSL,
 // SPIR-V and GLSL ES, so a shader that passes `amoled check` runs everywhere.
 layout(set = 0, binding = 0) uniform Host {
-    // w, h, time, day | pointer.xy, down, y-up | click.xy, click age, dt | grid offset, cell size | layers, paper
+    // w, h, time, day | pointer.xy, down, y-up | click.xy, click age, dt | grid offset, cell size | layers, paper, window offset
     vec4 G[5];
     vec4 P[16]; // one slot per manifest parameter
 };

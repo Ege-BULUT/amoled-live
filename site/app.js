@@ -19,6 +19,7 @@ function h(tag, props = {}, ...children) {
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const state = {
   app: false, tab: 'discover', gallery: [], installed: new Map(), favorites: new Set(), saved: {}, applied: null, enabled: false,
+  screens: [], target: null, span: false,
   marks: new Map(), sort: 'hot', period: 'week', query: '', meaning: null, selected: null, problem: null,
 };
 
@@ -33,7 +34,11 @@ async function refresh() {
     const s = await api('state');
     state.installed = new Map(s.installed.map(w => [w.manifest.id, w]));
     state.favorites = new Set(s.favorites);
-    Object.assign(state, { saved: s.saved, applied: s.applied, enabled: s.enabled, autostart: s.autostart });
+    // Sliders moved on a wallpaper that is not installed exist only here.
+    const tried = Object.entries(state.saved).filter(([id]) => !state.installed.has(id));
+    Object.assign(state, { saved: { ...s.saved, ...Object.fromEntries(tried) }, applied: s.applied, enabled: s.enabled, autostart: s.autostart });
+    Object.assign(state, { screens: s.screens ?? [], span: !!s.span });
+    if (!state.screens.some(x => x.name === state.target)) state.target = null;
     // Android starts its own wallpapers, so it reports no such setting.
     $('login').hidden = s.autostart === undefined;
   } else {
@@ -48,9 +53,20 @@ function everything() {
   const known = new Set(state.gallery.map(w => w.manifest.id));
   const local = [...state.installed.values()].filter(w => !known.has(w.manifest.id))
     .map(w => ({ ...w, created: w.installed, likes: nobody, local: true }));
-  return [...state.gallery, ...local];
+  // What is on this computer wins: its sliders are the ones that work here.
+  return [...state.gallery.map(w => {
+    const own = state.installed.get(w.manifest.id);
+    return own ? { ...w, manifest: own.manifest, update: !!own.sha256 && own.sha256 !== w.sha256 } : w;
+  }), ...local];
 }
 const find = id => everything().find(w => w.manifest.id === id);
+// Somewhere on a screen right now.
+const showing = id => state.enabled && (state.screens.some(s => s.own === id)
+  || state.applied === id && (!state.screens.length || state.screens.some(s => !s.own)));
+// Nothing left to do for "apply" on the chosen screen.
+const settled = id => state.enabled && (state.target
+  ? (state.screens.find(s => s.name === state.target).own ?? state.applied) === id
+  : state.applied === id && !state.screens.some(s => s.own));
 const inTab = (w, tab) => tab === 'installed' ? state.installed.has(w.manifest.id)
   : tab === 'favorites' ? state.favorites.has(w.manifest.id) : !w.local;
 
@@ -107,7 +123,7 @@ function results() {
 function tile(w) {
   const m = w.manifest, id = m.id, owned = state.installed.has(id);
   const screen = h('span', { className: 'screen' }, h('img', { src: `t/${id}.jpg`, alt: '', loading: 'lazy', decoding: 'async' }),
-    state.applied === id && state.enabled && h('em', {}, t('applied')));
+    showing(id) && h('em', {}, t('applied')));
   return h('li', {}, h('button', {
     type: 'button', className: `tile${owned ? ' owned' : ''}`, 'data-id': id, 'aria-current': String(state.selected === id),
     onclick: () => { select(id); if (owned) apply(id); },
@@ -124,8 +140,36 @@ function renderWall() {
     : state.tab === 'favorites' && !state.favorites.size ? t('emptyFavorites')
       : state.tab === 'discover' && state.problem ? t('offline', state.problem) : t('emptySearch');
   wall.replaceChildren(
+    ...(state.screens.length > 1 ? [screensBar()] : []),
     first.length ? h('ul', { className: 'tiles' }, ...first.map(tile)) : h('p', { className: 'empty' }, empty),
     ...(rest.length ? [h('h2', {}, t('others')), h('ul', { className: 'tiles' }, ...rest.map(tile))] : []));
+}
+
+// A small map of the monitors. Pick one, and the next wallpaper goes there.
+function screensBar() {
+  const edge = (i, pick) => pick(...state.screens.map(s => s.rect[i] + (i > 1 ? s.rect[i - 2] : 0)));
+  const [left, top, right, bottom] = [edge(0, Math.min), edge(1, Math.min), edge(2, Math.max), edge(3, Math.max)];
+  const zoom = Math.min(84 / (bottom - top), 380 / (right - left));
+  const [width, height] = [(right - left) * zoom, (bottom - top) * zoom];
+  const cover = Math.max(width / 16, height / 9);
+  const map = h('div', { className: 'map', style: `width:${width}px;height:${height}px` }, ...state.screens.map((s, i) => {
+    const [x, y, w, hh] = [(s.rect[0] - left) * zoom, (s.rect[1] - top) * zoom, s.rect[2] * zoom, s.rect[3] * zoom];
+    const shown = state.enabled && (s.own ?? state.applied), wide = state.span && !s.own;
+    const picture = shown ? `background-image:url("t/${shown}.jpg");` + (wide
+      ? `background-size:${16 * cover}px ${9 * cover}px;background-position:${(width - 16 * cover) / 2 - x}px ${(height - 9 * cover) / 2 - y}px;` : '') : '';
+    return h('button', {
+      type: 'button', 'aria-pressed': String(state.target === s.name), 'aria-label': `${t('screen', i + 1)}, ${s.size.join(' × ')}`, title: s.size.join(' × '),
+      style: `left:${x}px;top:${y}px;width:${w}px;height:${hh}px;${picture}`,
+      onclick: () => { state.target = state.target === s.name ? null : s.name; render(); renderPanel(); },
+    }, h('b', {}, String(i + 1)));
+  }));
+  const target = state.screens.find(s => s.name === state.target);
+  return h('div', { className: 'screens' }, map, h('div', {},
+    h('p', {}, target ? t('toScreen', state.screens.indexOf(target) + 1) : t('toAll')),
+    target ? h('p', {},
+      h('button', { type: 'button', className: 'link soft', onclick: () => { state.target = null; render(); renderPanel(); } }, t('allScreens')),
+      target.own && h('button', { type: 'button', className: 'link soft', onclick: () => update(() => api('follow', { screen: target.name })) }, t('follow')))
+      : h('label', { className: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: state.span, onchange: e => update(() => api('span', { on: e.target.checked })) }), t('span'))));
 }
 
 function render() {
@@ -159,7 +203,7 @@ function hover(id, screen) {
   timer = setTimeout(async () => {
     try {
       const w = find(id), data = await files(w);
-      roaming ??= new Engine(h('canvas'));
+      if (!roaming || roaming.lost) roaming = new Engine(h('canvas'));
       if (!screen.matches(':hover')) return;
       if (!await roaming.load(w.manifest, data, settings(id)) || !screen.matches(':hover')) return;
       screen.querySelector('img').after(roaming.canvas);
@@ -180,7 +224,10 @@ async function select(id) {
   if (!w) return;
   try {
     const data = await files(w);
-    stage ??= new Engine(h('canvas', { 'aria-hidden': 'true' }));
+    if (!stage || stage.lost) {
+      stage = new Engine(h('canvas', { 'aria-hidden': 'true' }));
+      stage.onlost = () => setTimeout(() => select(state.selected), 500);
+    }
     if (state.selected !== id) return;
     $('panel').querySelector('.stage').replaceChildren(stage.canvas);
     if (!await stage.load(w.manifest, data, settings(id))) return;
@@ -217,13 +264,14 @@ function renderPanel() {
   const panel = $('panel'), w = find(state.selected);
   panel.hidden = !w;
   if (!w) { stage?.stop(); return; }
-  const m = w.manifest, id = m.id, owned = state.installed.has(id), live = state.applied === id && state.enabled;
+  const m = w.manifest, id = m.id, owned = state.installed.has(id), live = settled(id);
   const rows = settings(id).rows ?? m.rows ?? null, parent = m.remixOf && find(m.remixOf);
   const size = value => range(t('canvas'), value, 24, 200, 1, v => t('characters', v), v => change(id, s => { s.rows = v; }));
   const remixes = everything().filter(r => r.manifest.remixOf === id);
   const old = panel.querySelector('.stage');
   panel.setAttribute('aria-label', t('details'));
   panel.replaceChildren(...[
+    h('button', { type: 'button', className: 'close', 'aria-label': t('close'), onclick: () => { state.selected = null; render(); renderPanel(); } }, '×'),
     old?.dataset.id === id ? old : h('div', { className: 'stage', 'data-id': id }),
     h('h2', {}, m.title),
     h('p', { className: 'soft' }, t('by', m.author)),
@@ -233,6 +281,7 @@ function renderPanel() {
       state.app && (owned
         ? h('button', { type: 'button', className: 'main', disabled: live, onclick: () => apply(id) }, t(live ? 'applied' : 'apply'))
         : h('button', { type: 'button', className: 'main', onclick: e => { e.target.disabled = true; e.target.textContent = t('installing'); install(id); } }, t('install'))),
+      w.update && h('button', { type: 'button', onclick: () => install(id) }, t('update')),
       h('button', { type: 'button', 'aria-pressed': String(state.favorites.has(id)), title: t(state.favorites.has(id) ? 'removeFavorite' : 'addFavorite'), 'aria-label': t(state.favorites.has(id) ? 'removeFavorite' : 'addFavorite'), onclick: () => favorite(id) }, state.favorites.has(id) ? '★' : '☆')),
     m.draws === 'cells' ? size(rows) : null,
     ...(m.draws === 'cells' ? [] : [
@@ -262,9 +311,10 @@ async function update(work) {
   renderPanel();
   return done !== null;
 }
-const apply = id => update(() => api('apply', { id }));
+const apply = id => update(() => api('apply', { id, ...(state.target && { screen: state.target }) }));
 const install = id => update(async () => {
   await api('install', { id });
+  packages.delete(id);
   if (state.saved[id]) await api('tune', { id, ...state.saved[id] });
   return true;
 });
@@ -279,9 +329,11 @@ function favorite(id) {
 }
 async function remove(id) {
   const title = find(id).manifest.title;
+  const was = { all: state.applied === id, screens: state.screens.filter(s => s.own === id).map(s => s.name) };
   if (!await update(() => api('delete', { id }))) return;
+  packages.delete(id);
   if (!find(id)) { state.selected = null; renderPanel(); }
-  toast(t('removed', title), t('undo'), () => update(() => api('restore', { id })));
+  toast(t('removed', title), t('undo'), () => update(() => api('restore', { id, ...was })));
 }
 function remix(id) {
   const m = find(id).manifest, dialog = $('dialog');
@@ -306,6 +358,7 @@ function slugOf(title) {
   return slug.length < 3 ? `my-${Date.now().toString(36)}` : slug;
 }
 async function show(id, message) {
+  packages.delete(id);
   $('dialog').close();
   state.tab = 'installed';
   render();
@@ -328,8 +381,10 @@ function makeFromPicture() {
     const picked = file.files[0], id = slugOf(title.value);
     const made = await update(async () => {
       const video = picked.type.startsWith('video/');
-      await send(video ? await framesOf(picked) : new Uint8Array(await picked.arrayBuffer()));
-      return api('import', { id, title: title.value, author: author.value, kind: picked.name.split('.').pop().toLowerCase() });
+      const moving = /gif|webp/.test(picked.type);
+      const still = !video && !moving && await pictureOf(picked).catch(() => null);
+      await send(video ? await framesOf(picked) : still || new Uint8Array(await picked.arrayBuffer()));
+      return api('import', { id, title: title.value, author: author.value, kind: still ? 'png' : picked.name.split('.').pop().toLowerCase() });
     });
     go.disabled = false;
     go.textContent = t('create');
@@ -342,6 +397,13 @@ function makeFromPicture() {
 async function send(bytes) {
   const url = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(new Blob([bytes])); });
   window.ipc.postMessage(url.slice(url.indexOf(',') + 1));
+}
+// Phone photos come sideways or as HEIC. The webview can read both.
+async function pictureOf(file) {
+  const bitmap = await createImageBitmap(file), scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+  const canvas = new OffscreenCanvas(Math.max(2, bitmap.width * scale), Math.max(2, bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
 }
 // The webview already knows how to decode video, so no ffmpeg is needed here.
 async function framesOf(file, fps = 12, seconds = 12, side = 320) {
@@ -371,9 +433,11 @@ async function framesOf(file, fps = 12, seconds = 12, side = 320) {
 }
 
 let hide;
+const box = $('toast');
 function toast(text, action, run) {
   clearTimeout(hide);
-  const box = $('toast');
+  // An open dialog covers the rest of the page, so the message goes inside it.
+  ($('dialog').open ? $('dialog') : document.body).append(box);
   box.replaceChildren(text, ...(action ? [h('button', { type: 'button', onclick: () => { box.hidden = true; run(); } }, action)] : []));
   box.hidden = false;
   hide = setTimeout(() => { box.hidden = true; }, action ? 9000 : 5000);
@@ -458,16 +522,30 @@ document.addEventListener('visibilitychange', () => {
 });
 
 state.app = location.protocol === 'amoled:' || location.hostname === 'amoled.localhost';
-$('power').hidden = $('make').hidden = !state.app;
+$('power').hidden = !state.app;
+$('make').hidden = !state.app || !window.ipc; // the Android app has no way to receive a file yet
 $('make').textContent = t('make');
 $('make').onclick = makeFromPicture;
+// What is on this computer shows at once, however slow the network is.
+await attempt(refresh);
+if (state.installed.size) state.tab = 'installed';
+render();
+const narrow = matchMedia('(max-width: 760px)'); // there the panel covers the wall
+if (state.applied && !narrow.matches) select(state.applied);
+const early = state.tab;
 try {
   const r = await fetch('index.json');
   if (!r.ok) throw new Error(await r.text());
   state.gallery = (await r.json()).wallpapers;
 } catch (e) { state.problem = e.message; }
-await attempt(refresh);
-if (state.problem && state.installed.size) state.tab = 'installed';
+if (!state.problem && state.tab === early) state.tab = 'discover';
 render();
-const start = state.applied ?? results().first[0]?.manifest.id;
-if (start) select(start);
+const start = state.selected ?? results().first[0]?.manifest.id;
+if (start && !narrow.matches) select(start);
+// Monitors come and go while the window is in the background.
+addEventListener('focus', async () => {
+  if (!state.app) return;
+  const before = JSON.stringify([state.screens, state.applied, state.enabled]);
+  await refresh().catch(() => {});
+  if (JSON.stringify([state.screens, state.applied, state.enabled]) !== before) { render(); renderPanel(); }
+});

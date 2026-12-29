@@ -68,8 +68,9 @@ export class Engine {
     };
     canvas.addEventListener('pointermove', e => { this.pointer = at(e); });
     canvas.addEventListener('pointerleave', () => { this.pointer = [9, 9]; this.down = 0; });
-    canvas.addEventListener('pointerdown', e => { if (e.button === 0) { this.click = at(e); this.clickAge = 0; this.down = 1; } });
+    canvas.addEventListener('pointerdown', e => { if (e.button === 0) { this.click = at(e); this.clicked = true; this.down = 1; } });
     canvas.addEventListener('pointerup', () => { this.down = 0; });
+    canvas.addEventListener('webglcontextlost', () => { this.stop(); this.lost = true; this.onlost?.(); });
     new ResizeObserver(() => this.resize()).observe(canvas);
   }
 
@@ -142,7 +143,9 @@ export class Engine {
   draw(dt) {
     const { gl, canvas, data } = this;
     this.time = (this.time + dt) % 4096;
-    this.clickAge = Math.min(this.clickAge + dt, 1e6);
+    // The frame of the click itself sees an age of 0: state.glsl recognises a new click by it.
+    this.clickAge = this.clicked ? 0 : Math.min(this.clickAge + dt, 1e6);
+    this.clicked = false;
     const now = new Date();
     data.set([canvas.width, canvas.height, this.time, (now.getHours() * 60 + now.getMinutes()) / 1440,
       ...this.pointer, this.down, 1, ...this.click, this.clickAge, dt]);

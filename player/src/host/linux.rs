@@ -21,8 +21,12 @@ fn property(c: &RustConnection, window: u32, name: &str) -> Option<Vec<u32>> {
     Some(reply.value32()?.collect())
 }
 
-pub fn attributes(a: WindowAttributes) -> WindowAttributes {
+pub fn attributes(a: WindowAttributes, _: (i32, i32)) -> WindowAttributes {
     a.with_x11_window_type(vec![WindowType::Desktop])
+}
+
+pub fn ready() -> bool {
+    true
 }
 
 pub fn attach(window: &Window) {
@@ -48,12 +52,19 @@ pub fn on_desktop() -> bool {
     check().unwrap_or(false)
 }
 
-/// The active window is full screen or maximised both ways.
-pub fn covered(_: &Window) -> bool {
+/// The active window is on this monitor and is full screen or maximised both ways.
+pub fn covered(window: &Window) -> bool {
     let check = || {
         let (c, root) = x11()?;
         let active = *property(c, *root, "_NET_ACTIVE_WINDOW")?.first()?;
         if active == 0 {
+            return None;
+        }
+        let size = c.get_geometry(active).ok()?.reply().ok()?;
+        let at = c.translate_coordinates(active, *root, size.width as i16 / 2, size.height as i16 / 2).ok()?.reply().ok()?;
+        let (ours, area) = (window.inner_position().ok()?, window.inner_size());
+        let inside = |p: i16, start: i32, length: u32| (start..start + length as i32).contains(&(p as i32));
+        if !inside(at.dst_x, ours.x, area.width) || !inside(at.dst_y, ours.y, area.height) {
             return None;
         }
         let state = property(c, active, "_NET_WM_STATE")?;

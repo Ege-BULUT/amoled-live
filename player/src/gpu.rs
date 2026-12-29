@@ -30,6 +30,7 @@ pub struct Gpu {
     sampler: Sampler,
     font: TextureView,
     blank: TextureView,
+    lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gpu {
@@ -46,6 +47,11 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("GPU device: {e}"))?;
+
+        // A driver update or an unplugged GPU: everything has to be made again.
+        let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = lost.clone();
+        device.set_device_lost_callback(move |_, _| flag.store(true, std::sync::atomic::Ordering::Relaxed));
 
         let texture = |binding, filterable| BindGroupLayoutEntry {
             binding,
@@ -96,7 +102,11 @@ impl Gpu {
             .to_luma8();
         let font = upload(&device, &queue, font.width(), font.height(), TextureFormat::R8Unorm, &font);
         let blank = upload(&device, &queue, 1, 1, TextureFormat::Rgba8Unorm, &[0, 0, 0, 255]);
-        Ok(Self { adapter, device, queue, binds, layout, vertex, sampler, font, blank })
+        Ok(Self { adapter, device, queue, binds, layout, vertex, sampler, font, blank, lost })
+    }
+
+    pub fn lost(&self) -> bool {
+        self.lost.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn pipeline(&self, module: naga::Module, format: TextureFormat) -> RenderPipeline {
@@ -276,7 +286,8 @@ impl Scene {
     }
 
     /// Advance the wallpaper's memory by `input.dt` and, with a view, draw a frame.
-    pub fn frame(&mut self, gpu: &Gpu, view: Option<&TextureView>, size: (u32, u32), input: &Input) {
+    /// `size` is the whole picture; `window` is the part the view shows: x, y, width, height.
+    pub fn frame(&mut self, gpu: &Gpu, view: Option<&TextureView>, size: (u32, u32), window: [f32; 4], input: &Input) {
         if let Some(grid) = &mut self.grid
             && (grid.size != size || grid.cells.is_none())
         {
@@ -289,7 +300,7 @@ impl Scene {
             [i.pointer[0], i.pointer[1], i.down as u8 as f32, 0.0],
             [i.click[0], i.click[1], i.click_age, i.dt],
             layout,
-            [self.media.as_ref().map_or(0, |m| m.media.layers()) as f32, self.paper, 0.0, 0.0],
+            [self.media.as_ref().map_or(0, |m| m.media.layers()) as f32, self.paper, window[0], window[1]],
         ];
         gpu.queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&host));
         gpu.queue.write_buffer(&self.uniforms, 80, bytemuck::cast_slice(&self.params));
@@ -305,17 +316,25 @@ impl Scene {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let mut current = 0;
         if let Some(m) = &mut self.memory {
-            pass(&mut encoder, &m.views[1 - m.current], &m.pipeline, &self.binds[m.current]);
+            pass(&mut encoder, &m.views[1 - m.current], &m.pipeline, &self.binds[m.current], None);
             m.current = 1 - m.current;
             current = m.current;
         }
         if let Some(view) = view {
             match &self.grid {
-                Some(Grid { cells: Some((cells, bind)), glyphs, .. }) => {
-                    pass(&mut encoder, cells, &self.main, &self.binds[current]);
-                    pass(&mut encoder, view, glyphs, bind);
+                Some(Grid { cells: Some((cells, bind)), glyphs, layout: [x, y, w, h], .. }) => {
+                    // Only the characters this window shows, also when the picture is wider.
+                    let first = |start: f32, origin: f32, cell: f32| ((start - origin) / cell).floor().max(0.0) as u32;
+                    let last = |end: f32, origin: f32, cell: f32| ((end - origin) / cell).ceil().max(1.0) as u32;
+                    let (left, top) = (first(window[0], *x, *w), first(window[1], *y, *h));
+                    let (right, bottom) = (last(window[0] + window[2], *x, *w), last(window[1] + window[3], *y, *h));
+                    let all = cells.texture().size();
+                    let (right, bottom) = (right.min(all.width), bottom.min(all.height));
+                    let part = (right > left && bottom > top).then(|| [left, top, right - left, bottom - top]);
+                    pass(&mut encoder, cells, &self.main, &self.binds[current], part);
+                    pass(&mut encoder, view, glyphs, bind, None);
                 }
-                _ => pass(&mut encoder, view, &self.main, &self.binds[current]),
+                _ => pass(&mut encoder, view, &self.main, &self.binds[current], None),
             }
         }
         gpu.queue.submit([encoder.finish()]);
@@ -343,7 +362,7 @@ impl Grid {
     }
 }
 
-fn pass(encoder: &mut CommandEncoder, view: &TextureView, pipeline: &RenderPipeline, bind: &BindGroup) {
+fn pass(encoder: &mut CommandEncoder, view: &TextureView, pipeline: &RenderPipeline, bind: &BindGroup, part: Option<[u32; 4]>) {
     let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
         color_attachments: &[Some(RenderPassColorAttachment {
             view,
@@ -353,6 +372,9 @@ fn pass(encoder: &mut CommandEncoder, view: &TextureView, pipeline: &RenderPipel
         })],
         ..Default::default()
     });
+    if let Some([x, y, w, h]) = part {
+        pass.set_scissor_rect(x, y, w, h);
+    }
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind, &[]);
     pass.draw(0..3, 0..1);
@@ -377,7 +399,8 @@ impl Offscreen {
 
     pub fn draw(&self, scene: &mut Scene, input: &Input, visible: bool) {
         let view = visible.then(|| self.texture.create_view(&Default::default()));
-        scene.frame(&self.gpu, view.as_ref(), self.size, input);
+        let window = [0.0, 0.0, self.size.0 as f32, self.size.1 as f32];
+        scene.frame(&self.gpu, view.as_ref(), self.size, window, input);
     }
 
     pub fn wait(&self) {
@@ -408,5 +431,37 @@ impl Offscreen {
         let data = buffer.get_mapped_range(..).map_err(|e| e.to_string())?;
         let pixels = data.chunks(stride as usize).flat_map(|row| &row[..w as usize * 4]).copied().collect();
         Ok(image::RgbaImage::from_raw(w, h, pixels).unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two screens side by side have to show exactly the two halves of one picture.
+    #[test]
+    #[ignore = "needs a GPU: see tools/app-test.sh"]
+    fn parts_of_a_spread_picture_match_the_whole() {
+        for (id, rows) in [("widow-walk", None), ("tilt-yard", Some(70))] {
+            let w = Wallpaper::load(std::path::Path::new(&format!("../wallpapers/{id}"))).unwrap();
+            let shoot = |part: [f32; 4]| {
+                let screen = Offscreen::new((part[2] as u32, part[3] as u32)).unwrap();
+                let mut scene = Scene::new(&screen.gpu, &w, rows, &Overrides::new(), Offscreen::FORMAT).unwrap();
+                let view = screen.texture.create_view(&Default::default());
+                for i in 0..40 {
+                    let input = Input { time: i as f32 * 0.05, dt: 0.05, pointer: [1.2, 0.1], click_age: 1e6, ..Default::default() };
+                    scene.frame(&screen.gpu, Some(&view), (1600, 450), part, &input);
+                }
+                screen.read().unwrap()
+            };
+            let whole = shoot([0.0, 0.0, 1600.0, 450.0]);
+            assert!(whole.pixels().any(|p| p.0[0] > 60), "{id} is empty");
+            for left in [0, 800] {
+                let part = shoot([left as f32, 0.0, 800.0, 450.0]);
+                let same = image::imageops::crop_imm(&whole, left, 0, 800, 450).to_image();
+                let off = part.pixels().zip(same.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 2)).count();
+                assert!(off < 40, "{id}: {off} pixels differ in the part at {left}");
+            }
+        }
     }
 }

@@ -173,9 +173,16 @@ pub fn fetch(path: &str, limit: u64) -> Result<Vec<u8>, String> {
 
 /// Download, verify and remember the index. Returns the raw bytes and signature too.
 pub fn index() -> Result<(Index, Vec<u8>, String), String> {
-    let bytes = fetch("index.json", MAX_INDEX)?;
-    let signature = String::from_utf8(fetch("index.sig", 1024)?).map_err(|_| "index.sig is not text")?;
-    pack::verify(&bytes, &signature)?;
+    // Two files, so a cache in between may hold an old one next to a new one. Then ask past it.
+    let get = |past: &str| {
+        let bytes = fetch(&format!("index.json{past}"), MAX_INDEX)?;
+        let signature = String::from_utf8(fetch(&format!("index.sig{past}"), 1024)?).map_err(|_| "index.sig is not text")?;
+        pack::verify(&bytes, &signature).map(|_| (bytes, signature))
+    };
+    let (bytes, signature) = match get("") {
+        Err(_) if source().starts_with("https:") => get(&format!("?{}", now()))?,
+        other => other?,
+    };
     let index: Index = serde_json::from_slice(&bytes).map_err(|e| format!("index.json: {e}"))?;
     let seen_path = config::dir().join("index-issued");
     let seen = fs::read_to_string(&seen_path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
@@ -186,6 +193,9 @@ pub fn index() -> Result<(Index, Vec<u8>, String), String> {
     let _ = fs::write(seen_path, index.issued.to_string());
     Ok((index, bytes, signature))
 }
+
+/// In an installed folder: the package it came from, to notice updates.
+pub const ORIGIN: &str = "package.sha256";
 
 /// Download a wallpaper into the local library and return its folder.
 pub fn install(id: &str) -> Result<PathBuf, String> {
@@ -206,9 +216,7 @@ pub fn install(id: &str) -> Result<PathBuf, String> {
         return Err("the package carries a different id".into());
     }
     let dir = config::library().join(id);
-    if dir.exists() {
-        fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-    }
     pack::write_folder(&files, &dir)?;
+    fs::write(dir.join(ORIGIN), &entry.sha256).map_err(|e| e.to_string())?;
     Ok(dir)
 }

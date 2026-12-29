@@ -1,18 +1,21 @@
 //! The desktop player: one window per monitor, underneath everything else.
 use crate::{
     config::{self, Config},
-    format::Wallpaper,
+    format::{Overrides, Wallpaper},
     gpu::{Gpu, Input, Scene},
+    screens::{Canvas, Place, canvas, places},
     tray::Tray,
 };
 use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 use wgpu::*;
 use winit::{
     application::ApplicationHandler,
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{Window, WindowId},
@@ -27,41 +30,80 @@ const BATTERY_FPS: u32 = 15;
 /// A frame slower than this, many times over, means the shader is too heavy for this GPU.
 const SLOW: Duration = Duration::from_millis(250);
 
+/// What a screen shows. When any of this changes the scene is built again.
+#[derive(Clone, PartialEq)]
+struct Show {
+    dir: PathBuf,
+    /// Newest file in the folder, so an edited wallpaper counts as a new one.
+    stamp: Option<SystemTime>,
+    rows: Option<u32>,
+    /// Set when the picture is spread over several screens.
+    canvas: Option<Canvas>,
+}
+
+struct Running {
+    show: Show,
+    wallpaper: Arc<Wallpaper>,
+    scene: Scene,
+    clock: f32,
+    last: Instant,
+    next: Instant,
+    /// Draw once even while paused.
+    fresh: bool,
+    click: [f32; 2],
+    click_age: f32,
+    clicked: bool,
+}
+
 struct Screen {
     window: Arc<Window>,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
-    scene: Option<Scene>,
+    place: Place,
+    running: Option<Running>,
     occluded: bool,
     covered: bool,
-    click: [f32; 2],
-    click_age: f32,
 }
 
-/// Where a monitor is and how big, in physical pixels, and its scale.
-type Place = (PhysicalPosition<i32>, PhysicalSize<u32>, f64);
+impl Screen {
+    fn visible(&self) -> bool {
+        self.running.is_some() && !self.occluded && !self.covered
+    }
 
-fn places(events: &ActiveEventLoop) -> Vec<Place> {
-    events.available_monitors().map(|m| (m.position(), m.size(), m.scale_factor())).collect()
+    /// The whole picture, of which this window shows the part at `offset`.
+    fn canvas(&self) -> Canvas {
+        let own = Canvas { size: self.window.inner_size().into(), offset: [0.0; 2] };
+        self.running.as_ref().and_then(|r| r.show.canvas).unwrap_or(own)
+    }
+
+    /// Pointer in the shader's `uv`, or far away when it is not on this picture.
+    fn pointer(&self) -> [f32; 2] {
+        let at = || {
+            let (p, _) = host::pointer(self.window.scale_factor())?;
+            let origin = self.window.inner_position().ok()?;
+            let Canvas { size, offset } = self.canvas();
+            let (w, h) = (size.0 as f64, size.1 as f64);
+            let (x, y) = (p.0 - origin.x as f64 + offset[0] as f64, p.1 - origin.y as f64 + offset[1] as f64);
+            let inside = (0.0..w).contains(&x) && (0.0..h).contains(&y);
+            inside.then(|| [((x * 2.0 - w) / w.min(h)) as f32, ((h - y * 2.0) / w.min(h)) as f32])
+        };
+        at().unwrap_or([9.0; 2])
+    }
 }
 
 struct Player {
     instance: Instance,
     gpu: Option<Gpu>,
     screens: Vec<Screen>,
+    places: Vec<Place>,
     preview: bool,
     source: Source,
-    wallpaper: Option<Wallpaper>,
     settings: Config,
     stamp: Option<SystemTime>,
     checked: Instant,
     power_checked: Option<Instant>,
     battery: bool,
-    clock: f32,
-    last: Instant,
-    next: Instant,
     down: bool,
-    places: Vec<Place>,
     slow: u32,
     wake: EventLoopProxy<()>,
     tray: Option<Tray>,
@@ -70,18 +112,14 @@ struct Player {
 /// Follow the config file, or show one folder in a normal window.
 pub enum Source {
     Config,
-    Preview(std::path::PathBuf),
+    Preview(PathBuf),
 }
 
 pub fn run(source: Source) -> Result<(), String> {
-    let lock = config::lock("player");
-    if matches!(source, Source::Config) && lock.is_none() {
-        return Err("the player is already running".into());
-    }
-    let _lock = matches!(source, Source::Config).then_some(lock);
+    let preview = matches!(source, Source::Preview(_));
+    let _lock = if preview { None } else { Some(config::lock("player").ok_or("the player is already running")?) };
     #[allow(unused_mut)]
     let mut builder = EventLoop::builder();
-    let preview = matches!(source, Source::Preview(_));
     #[cfg(target_os = "macos")]
     if !preview {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
@@ -94,107 +132,124 @@ pub fn run(source: Source) -> Result<(), String> {
     }
     let events = builder.build().map_err(|e| e.to_string())?;
     let display = Box::new(events.owned_display_handle());
-    let now = Instant::now();
     let mut player = Player {
         instance: Instance::new(InstanceDescriptor::new_with_display_handle(display)),
         gpu: None,
         screens: Vec::new(),
+        places: Vec::new(),
         preview,
         source,
-        wallpaper: None,
         settings: Config::default(),
         stamp: None,
-        checked: now,
+        checked: Instant::now(),
         power_checked: None,
         battery: false,
-        clock: 0.0,
-        last: now,
-        next: now,
         down: false,
-        places: Vec::new(),
         slow: 0,
         wake: events.create_proxy(),
         tray: None,
     };
-    player.reload(true);
+    player.reload();
+    if !preview && !player.settings.enabled {
+        return Err("the live wallpaper is switched off: turn it on in the app, or use `amoled set`".into());
+    }
     events.run_app(&mut player).map_err(|e| e.to_string())
 }
 
-fn modified(path: &std::path::Path) -> Option<SystemTime> {
+fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-impl Player {
-    /// Newest change among the files we show.
-    fn current_stamp(&self) -> Option<SystemTime> {
-        let folder = |dir: &std::path::Path| {
-            std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| modified(&f.path())).max()
-        };
-        match &self.source {
-            Source::Preview(dir) => folder(dir),
-            Source::Config => modified(&config::path()),
-        }
-    }
+fn newest(dir: &Path) -> Option<SystemTime> {
+    std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| modified(&f.path())).max()
+}
 
-    fn reload(&mut self, first: bool) {
-        let stamp = self.current_stamp();
-        if stamp == self.stamp && !first {
+impl Player {
+    /// Reads the settings again if they changed.
+    fn reload(&mut self) {
+        let stamp = match &self.source {
+            Source::Preview(dir) => newest(dir),
+            Source::Config => modified(&config::path()),
+        };
+        if stamp == self.stamp && stamp.is_some() {
             return;
         }
         self.stamp = stamp;
-        let new = match &self.source {
-            Source::Config => config::load(),
+        self.settings = match &self.source {
             Source::Preview(dir) => Config { wallpaper: Some(dir.clone()), ..Default::default() },
+            Source::Config => match config::read() {
+                Ok(settings) => settings,
+                Err(e) => return eprintln!("{e}"), // keep what is running
+            },
         };
-        let same = !self.preview
-            && self.wallpaper.is_some()
-            && new.wallpaper == self.settings.wallpaper
-            && new.rows == self.settings.rows;
-        self.settings = new;
         if let Some(tray) = &self.tray {
             tray.set_paused(self.settings.paused);
         }
-        if same {
-            // Only sliders moved: keep the running state and swap the values.
-            for screen in &mut self.screens {
-                if let (Some(scene), Some(w)) = (&mut screen.scene, &self.wallpaper)
-                    && let Err(e) = scene.set_params(w, &self.settings.params)
-                {
-                    eprintln!("{e}");
-                }
-            }
-            return;
-        }
-        let Some(dir) = &self.settings.wallpaper else {
-            // Nothing chosen: give the real desktop back.
-            self.wallpaper = None;
-            for s in &mut self.screens {
-                s.scene = None;
-                s.window.set_visible(false);
-            }
-            return;
-        };
-        match Wallpaper::load(dir) {
-            Ok(w) => {
-                self.wallpaper = Some(w);
-                self.clock = 0.0;
-                self.slow = 0;
-                self.build_scenes();
-            }
-            // Keep showing the last good one.
-            Err(e) => eprintln!("{}: {e}", dir.display()),
-        }
+        self.arrange();
     }
 
-    fn build_scenes(&mut self) {
-        let (Some(gpu), Some(w)) = (&self.gpu, &self.wallpaper) else { return };
-        for screen in &mut self.screens {
-            match Scene::new(gpu, w, self.settings.rows, &self.settings.params, screen.config.format) {
-                Ok(scene) => {
-                    screen.scene = Some(scene);
-                    screen.window.set_visible(true);
+    /// What the settings want on this screen. The last value: spread with others?
+    fn wanted(&self, place: &Place) -> Option<(PathBuf, Option<u32>, Overrides, bool)> {
+        let c = &self.settings;
+        if let Some(dir) = c.screens.get(&place.name).filter(|d| d.is_dir()) {
+            let id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let saved = c.saved.get(&id).cloned().unwrap_or_default();
+            return Some((dir.clone(), saved.rows, saved.params, false));
+        }
+        let dir = c.wallpaper.clone().filter(|d| d.is_dir())?;
+        Some((dir, c.rows, c.params.clone(), c.span && !self.preview))
+    }
+
+    /// Puts the wanted wallpapers on the screens and keeps every scene that is still right.
+    fn arrange(&mut self) {
+        let Some(gpu) = &self.gpu else { return };
+        let wanted: Vec<_> = self.screens.iter().map(|s| self.wanted(&s.place)).collect();
+        let shared = |w: &Option<(_, _, _, bool)>| w.as_ref().is_some_and(|w| w.3);
+        let spread: Vec<Place> =
+            self.screens.iter().zip(&wanted).filter(|(_, w)| shared(w)).map(|(s, _)| s.place.clone()).collect();
+        let mut loaded: BTreeMap<PathBuf, Option<Arc<Wallpaper>>> = BTreeMap::new();
+        let now = Instant::now();
+        for (s, wanted) in self.screens.iter_mut().zip(wanted) {
+            let Some((dir, rows, params, span)) = wanted else {
+                // Nothing chosen: give the real desktop back.
+                s.running = None;
+                s.window.set_visible(false);
+                continue;
+            };
+            let canvas = (span && spread.len() > 1).then(|| canvas(&s.place, &spread));
+            let show = Show { stamp: newest(&dir), dir, rows, canvas };
+            if let Some(r) = s.running.as_mut().filter(|r| r.show == show) {
+                // Only sliders moved: keep the running state and swap the values.
+                if let Err(e) = r.scene.set_params(&r.wallpaper, &params) {
+                    eprintln!("{e}");
                 }
-                Err(e) => eprintln!("{}: {e}", w.manifest.id),
+                r.fresh = true;
+                continue;
+            }
+            let wallpaper = loaded.entry(show.dir.clone()).or_insert_with(|| {
+                let load = Wallpaper::load(&show.dir).map_err(|e| eprintln!("{}: {e}", show.dir.display()));
+                load.ok().map(Arc::new)
+            });
+            // On an error the last good one stays.
+            let Some(wallpaper) = wallpaper.clone() else { continue };
+            match Scene::new(gpu, &wallpaper, rows, &params, s.config.format) {
+                Ok(scene) => {
+                    s.running = Some(Running {
+                        show,
+                        wallpaper,
+                        scene,
+                        clock: 0.0,
+                        last: now,
+                        next: now,
+                        fresh: true,
+                        click: [0.0; 2],
+                        click_age: 1e6,
+                        clicked: false,
+                    });
+                    s.window.set_visible(true);
+                    self.slow = 0;
+                }
+                Err(e) => eprintln!("{}: {e}", wallpaper.manifest.id),
             }
         }
         self.fit();
@@ -202,34 +257,37 @@ impl Player {
 
     /// Pixel wallpapers may render smaller; the window system scales them up for free.
     fn fit(&mut self) {
-        let (Some(gpu), Some(w)) = (&self.gpu, &self.wallpaper) else { return };
-        let ascii = self.settings.rows.or(w.manifest.rows).is_some();
-        // ponytail: X11 cannot stretch a smaller surface, so Linux always renders at full size.
-        let scale = if ascii || cfg!(all(unix, not(target_os = "macos"))) { 1.0 } else { w.manifest.scale };
+        let Some(gpu) = &self.gpu else { return };
         for s in &mut self.screens {
             let size = s.window.inner_size();
-            s.config.width = ((size.width as f32 * scale) as u32).max(1);
-            s.config.height = ((size.height as f32 * scale) as u32).max(1);
-            s.surface.configure(&gpu.device, &s.config);
+            let scale = s.running.as_mut().map_or(1.0, |r| {
+                r.fresh = true;
+                render_scale(r)
+            });
+            let (width, height) = (((size.width as f32 * scale) as u32).max(1), ((size.height as f32 * scale) as u32).max(1));
+            if (s.config.width, s.config.height) != (width, height) || s.surface.get_configuration().is_none() {
+                s.config.width = width;
+                s.config.height = height;
+                s.surface.configure(&gpu.device, &s.config);
+            }
         }
     }
 
-    fn open(&mut self, events: &ActiveEventLoop, (position, size, scale): Place) -> Result<(), String> {
+    fn open(&mut self, events: &ActiveEventLoop, place: Place) -> Result<(), String> {
         let mut attributes = Window::default_attributes().with_title("amoled-live");
         if self.preview {
-            attributes = attributes.with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+            attributes = attributes.with_inner_size(LogicalSize::new(1280, 720));
         } else {
-            attributes = host::attributes(attributes.with_decorations(false).with_resizable(false));
+            attributes = attributes.with_decorations(false).with_resizable(false).with_active(false).with_visible(false);
             // A Mac lays its screens out in points. Given pixels, winit converts them with
             // the scale of the main screen, which is wrong for every other one.
+            let [x, y, w, h] = place.rect();
             attributes = if cfg!(target_os = "macos") {
-                attributes.with_position(position.to_logical::<f64>(scale)).with_inner_size(size.to_logical::<f64>(scale))
+                attributes.with_position(LogicalPosition::new(x, y)).with_inner_size(LogicalSize::new(w, h))
             } else {
-                attributes.with_position(position).with_inner_size(size)
+                attributes.with_position(PhysicalPosition::new(x, y)).with_inner_size(PhysicalSize::new(w, h))
             };
-            attributes = attributes
-                .with_active(false)
-                .with_visible(false);
+            attributes = host::attributes(attributes, place.position);
         }
         let window = Arc::new(events.create_window(attributes).map_err(|e| e.to_string())?);
         if !self.preview {
@@ -241,38 +299,83 @@ impl Player {
         }
         let gpu = self.gpu.as_ref().unwrap();
         let mut config = surface
-            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .get_default_config(&gpu.adapter, place.size.0.max(1), place.size.1.max(1))
             .ok_or("this GPU cannot draw to the desktop window")?;
         // Colours are authored in display space, so avoid a second sRGB curve.
         config.format = config.format.remove_srgb_suffix();
         config.desired_maximum_frame_latency = 1;
         config.present_mode = PresentMode::AutoVsync;
-        self.screens.push(Screen { window, surface, config, scene: None, occluded: false, covered: false, click: [0.0; 2], click_age: 1e6 });
+        self.screens.push(Screen { window, surface, config, place, running: None, occluded: false, covered: false });
         Ok(())
     }
 
-    fn fps(&self) -> u32 {
-        let own = self.wallpaper.as_ref().map_or(1, |w| w.manifest.fps);
-        let own = own.min(self.settings.max_fps.unwrap_or(60)).max(1);
-        if self.battery { own.min(BATTERY_FPS) } else { own }
+    /// Windows for the monitors as they are now.
+    fn rebuild(&mut self, events: &ActiveEventLoop) {
+        self.screens.clear();
+        for place in self.places.clone() {
+            if let Err(e) = self.open(events, place) {
+                eprintln!("{e}");
+                return events.exit();
+            }
+        }
+        self.arrange();
     }
 
-    fn draw(&mut self) {
-        let now = Instant::now();
-        let real = (now - self.last).as_secs_f32();
-        self.last = now;
-        let dt = real.min(0.1);
-        self.clock = (self.clock + dt) % 4096.0;
-        let Some(gpu) = &self.gpu else { return };
+    fn step(&self, w: &Wallpaper) -> Duration {
+        let own = w.manifest.fps.min(self.settings.max_fps.unwrap_or(60)).max(1);
+        Duration::from_secs_f64(1.0 / if self.battery { own.min(BATTERY_FPS) } else { own } as f64)
+    }
 
+    /// Draws every screen that is due. `now` is the same for all of them, so the parts
+    /// of a spread picture stay in step.
+    fn draw(&mut self, now: Instant) {
         let down = host::pointer(1.0).is_some_and(|p| p.1);
         let pressed = down && !self.down && host::on_desktop();
         self.down = down;
+        let paused = self.settings.paused;
+        let spread_visible = self.screens.iter().any(|s| s.visible() && s.running.as_ref().unwrap().show.canvas.is_some());
+        let steps: Vec<_> =
+            self.screens.iter().map(|s| s.running.as_ref().map_or(Duration::ZERO, |r| self.step(&r.wallpaper))).collect();
+        let Some(gpu) = &self.gpu else { return };
 
-        for s in &mut self.screens {
-            s.click_age = (s.click_age + dt).min(1e6);
-            let Some(scene) = &mut s.scene else { continue };
-            if s.occluded || s.covered {
+        for (s, step) in self.screens.iter_mut().zip(steps) {
+            let (visible, at, whole) = (s.visible(), s.pointer(), s.canvas());
+            let Some(r) = &mut s.running else { continue };
+            if pressed && at[0] < 9.0 {
+                r.click = at;
+                r.clicked = true;
+            }
+            // A covered part of a spread picture still has to remember what happens in it.
+            let follows = r.show.canvas.is_some() && spread_visible;
+            if paused || !(visible || follows) {
+                r.last = now;
+                r.next = now;
+                if !(visible && r.fresh) {
+                    continue;
+                }
+            }
+            if now < r.next && !r.fresh {
+                continue;
+            }
+            r.next = (r.next + step).max(now);
+            let dt = (now - r.last).as_secs_f32().min(0.1);
+            r.last = now;
+            r.clock = (r.clock + dt) % 4096.0;
+            r.click_age = if std::mem::take(&mut r.clicked) { 0.0 } else { (r.click_age + dt).min(1e6) };
+            let input = Input {
+                time: r.clock,
+                day: day_fraction(),
+                dt,
+                pointer: at,
+                down,
+                click: r.click,
+                click_age: r.click_age,
+            };
+            let scale = render_scale(r);
+            let size = ((whole.size.0 as f32 * scale) as u32, (whole.size.1 as f32 * scale) as u32);
+            let window = [whole.offset[0] * scale, whole.offset[1] * scale, s.config.width as f32, s.config.height as f32];
+            if !visible {
+                r.scene.frame(gpu, None, size.max((1, 1)), window, &input);
                 continue;
             }
             let frame = match s.surface.get_current_texture() {
@@ -283,42 +386,29 @@ impl Player {
                 }
                 _ => continue,
             };
-            let mut at = [9.0; 2];
-            let pointer = host::pointer(s.window.scale_factor());
-            if let (Some((p, _)), Ok(origin)) = (pointer, s.window.inner_position()) {
-                let size = s.window.inner_size();
-                let (w, h) = (size.width as f64, size.height as f64);
-                let (x, y) = (p.0 - origin.x as f64, p.1 - origin.y as f64);
-                if (0.0..w).contains(&x) && (0.0..h).contains(&y) {
-                    at = [((x * 2.0 - w) / w.min(h)) as f32, ((h - y * 2.0) / w.min(h)) as f32];
-                    if pressed {
-                        s.click = at;
-                        s.click_age = 0.0;
-                    }
-                }
-            }
-            let input = Input {
-                time: self.clock,
-                day: day_fraction(),
-                dt,
-                pointer: at,
-                down,
-                click: s.click,
-                click_age: s.click_age,
-            };
             let view = frame.texture.create_view(&Default::default());
-            scene.frame(gpu, Some(&view), (s.config.width, s.config.height), &input);
+            r.scene.frame(gpu, Some(&view), size.max((1, 1)), window, &input);
             s.window.pre_present_notify();
             gpu.queue.present(frame);
+            r.fresh = false;
         }
 
         // Stop a wallpaper that would make the whole system crawl.
         self.slow = if now.elapsed() > SLOW { self.slow + 1 } else { 0 };
         if self.slow > 8 {
             eprintln!("stopped: this wallpaper is too heavy for this GPU");
-            self.screens.iter_mut().for_each(|s| s.scene = None);
+            for s in &mut self.screens {
+                s.running = None;
+                s.window.set_visible(false);
+            }
         }
     }
+}
+
+fn render_scale(r: &Running) -> f32 {
+    let ascii = r.show.rows.or(r.wallpaper.manifest.rows).is_some();
+    // ponytail: X11 cannot stretch a smaller surface, so Linux always renders at full size.
+    if ascii || cfg!(all(unix, not(target_os = "macos"))) { 1.0 } else { r.wallpaper.manifest.scale }
 }
 
 /// Local time of day, 0 at midnight and 0.5 at noon.
@@ -336,19 +426,11 @@ impl ApplicationHandler for Player {
             return;
         }
         self.places = if self.preview {
-            vec![(PhysicalPosition::new(0, 0), PhysicalSize::new(1280, 720), 1.0)]
+            vec![Place { name: "preview".into(), position: (0, 0), size: (1280, 720), scale: 1.0 }]
         } else {
             places(events)
         };
-        for place in self.places.clone() {
-            if let Err(e) = self.open(events, place) {
-                eprintln!("{e}");
-                events.exit();
-                return;
-            }
-        }
-        self.build_scenes();
-        self.last = Instant::now();
+        self.rebuild(events);
         if !self.preview && self.tray.is_none() {
             let wake = self.wake.clone();
             match Tray::new(move || _ = wake.send_event(())) {
@@ -363,14 +445,17 @@ impl ApplicationHandler for Player {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let ours = self.screens.iter_mut().find(|s| s.window.id() == id);
         match event {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Resized(_) => self.fit(),
             WindowEvent::Occluded(hidden) => {
-                if let Some(s) = self.screens.iter_mut().find(|s| s.window.id() == id) {
+                if let Some(s) = ours {
                     s.occluded = hidden;
                 }
             }
+            // Windows takes our windows along when Explorer restarts: open new ones.
+            WindowEvent::Destroyed if ours.is_some() => self.places.clear(),
             _ => {}
         }
     }
@@ -382,9 +467,14 @@ impl ApplicationHandler for Player {
         let now = Instant::now();
         if now - self.checked > Duration::from_millis(300) {
             self.checked = now;
-            self.reload(false);
+            self.reload();
             if !self.preview && !self.settings.enabled {
                 return events.exit();
+            }
+            if self.gpu.as_ref().is_some_and(Gpu::lost) {
+                self.screens.clear();
+                self.places.clear();
+                self.gpu = None;
             }
             if !self.preview {
                 for s in &mut self.screens {
@@ -392,29 +482,26 @@ impl ApplicationHandler for Player {
                 }
                 // Plugged in, unplugged, moved or set to another resolution.
                 let now = places(events);
-                if now != self.places && !now.is_empty() {
-                    self.screens.clear();
-                    self.resumed(events);
+                if now != self.places && !now.is_empty() && host::ready() {
+                    self.places = now;
+                    self.rebuild(events);
                 }
+            } else if self.screens.is_empty() {
+                self.resumed(events);
             }
         }
         if self.power_checked.is_none_or(|t| now - t > Duration::from_secs(60)) {
             self.power_checked = Some(now);
             self.battery = !self.preview && host::on_battery();
         }
-        let hidden = self.screens.iter().all(|s| s.occluded || s.covered || s.scene.is_none());
-        if self.settings.paused || hidden {
-            // Nothing to show: no GPU work, wake only to look for changes.
-            self.last = now;
-            self.next = now;
-            events.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(500)));
-            return;
+        let idle = self.settings.paused || !self.screens.iter().any(Screen::visible);
+        let due = |s: &Screen| s.running.as_ref().is_some_and(|r| r.fresh || r.next <= now);
+        if self.screens.iter().any(|s| s.visible() && due(s)) || idle {
+            self.draw(now);
         }
-        if now >= self.next {
-            self.draw();
-            let step = Duration::from_secs_f64(1.0 / self.fps() as f64);
-            self.next = (self.next + step).max(Instant::now());
-        }
-        events.set_control_flow(ControlFlow::WaitUntil(self.next));
+        // With nothing to show there is no GPU work: wake only to look for changes.
+        let next = self.screens.iter().filter(|s| s.visible()).filter_map(|s| s.running.as_ref()).map(|r| r.next).min();
+        let wait = next.filter(|_| !idle).unwrap_or(now + Duration::from_millis(500));
+        events.set_control_flow(ControlFlow::WaitUntil(wait));
     }
 }
