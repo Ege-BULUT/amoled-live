@@ -27,7 +27,7 @@ Or build it: `cd player && cargo build --release`, then `./target/release/amoled
 
 Closing the window leaves the wallpaper running. The helm in the menu bar (the tray on Windows and Linux) opens the app again, pauses the wallpaper, or exits and gives you your old desktop back.
 
-The player stops drawing when windows cover the desktop, when the screen is locked, and slows down on battery.
+The player stops drawing when windows cover the desktop, on a Mac also when the screen is locked, and slows down on battery.
 
 | System | State |
 |---|---|
