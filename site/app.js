@@ -20,7 +20,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const state = {
   app: false, tab: 'discover', gallery: [], installed: new Map(), favorites: new Set(), saved: {}, applied: null, enabled: false,
   screens: [], target: null, span: false,
-  marks: new Map(), sort: 'hot', period: 'week', query: '', meaning: null, selected: null, problem: null,
+  marks: new Map(), sort: 'hot', period: 'week', query: '', meaning: null, selected: null, problem: null, loading: true,
 };
 
 // Only the desktop app answers here. On the website everything else still works.
@@ -138,7 +138,8 @@ function renderWall() {
   hover(null);
   const empty = state.tab === 'installed' && !state.installed.size ? t('emptyInstalled')
     : state.tab === 'favorites' && !state.favorites.size ? t('emptyFavorites')
-      : state.tab === 'discover' && state.problem ? t('offline', state.problem) : t('emptySearch');
+      : state.tab === 'discover' && state.loading ? t('loading')
+        : state.tab === 'discover' && state.problem ? t('offline', state.problem) : t('emptySearch');
   wall.replaceChildren(
     ...(state.screens.length > 1 ? [screensBar()] : []),
     first.length ? h('ul', { className: 'tiles' }, ...first.map(tile)) : h('p', { className: 'empty' }, empty),
@@ -539,6 +540,7 @@ try {
   if (!r.ok) throw new Error(await r.text());
   state.gallery = (await r.json()).wallpapers;
 } catch (e) { state.problem = e.message; }
+state.loading = false;
 if (!state.problem && state.tab === early) state.tab = 'discover';
 render();
 const start = state.selected ?? results().first[0]?.manifest.id;
