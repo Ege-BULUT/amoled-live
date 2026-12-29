@@ -45,7 +45,9 @@ open("stage/amoled-live/amoled-live.exe", "wb").write(data)
 PY
     tools/smoke.sh stage/amoled-live/amoled-live.exe
     (cd stage && 7z a -bso0 "../out/$name-windows-portable.zip" amoled-live)
-    MSYS2_ARG_CONV_EXCL='*' "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$version" tools/windows.iss
+    iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+    [ -e "$iscc" ] || choco install innosetup -y --no-progress
+    MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DVersion=$version" tools/windows.iss
     ;;
   linux)
     tools/ci-setup.sh packages
