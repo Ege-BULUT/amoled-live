@@ -1,4 +1,5 @@
 mod app;
+mod autostart;
 mod config;
 mod format;
 mod gallery;
@@ -6,6 +7,7 @@ mod gpu;
 mod media;
 mod pack;
 mod player;
+mod publish;
 
 use clap::{Parser, Subcommand};
 use format::{Overrides, Wallpaper};
@@ -91,6 +93,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Send a wallpaper to the public gallery: remixes need no account, originals need GitHub
+    Publish {
+        dir: PathBuf,
+        /// Do not ask before sending
+        #[arg(long)]
+        yes: bool,
+    },
     /// Write a wallpaper folder as one .amoled file
     Pack { dir: PathBuf, out: PathBuf },
     /// Build the gallery: packages, posters and the signed index (used by CI)
@@ -110,6 +119,11 @@ enum Command {
     /// Freeze or continue the desktop wallpaper
     Pause,
     Resume,
+    /// Show the wallpaper after every login: on or off
+    Autostart {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// Draw the desktop wallpaper until stopped
     Run,
 }
@@ -179,6 +193,7 @@ fn main() {
             .and_then(|bytes| import(bytes, &file, &id, &by, (!pixels).then_some(rows), fps)),
         Command::Get { id } => gallery::install(&id).map(|dir| println!("{}", dir.display())),
         Command::Search { text, include, exclude, json } => search(&text.join(" "), &include, &exclude, json),
+        Command::Publish { dir, yes } => publish::run(&dir, yes),
         Command::Pack { dir, out } => format::read_folder(&dir)
             .and_then(|f| pack::pack(&f))
             .and_then(|bytes| std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))),
@@ -188,6 +203,7 @@ fn main() {
         Command::Keygen { secret } => keygen(&secret),
         Command::Pause => edit_config(|c| c.paused = true),
         Command::Resume => edit_config(|c| c.paused = false),
+        Command::Autostart { state } => autostart::set(state == "on"),
         Command::Run => player::run(player::Source::Config),
     };
     if let Err(e) = result {
@@ -268,7 +284,13 @@ fn remix(from: &str, id: &str, by: &str) -> Result<(), String> {
 
 fn import(media: Vec<u8>, file: &std::path::Path, id: &str, by: &str, rows: Option<u32>, fps: u32) -> Result<(), String> {
     let name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let title: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+    println!("Only publish pictures you made or have the rights to.");
+    save_new(id, imported(media, id, &name, by, rows, fps))
+}
+
+/// The files of a wallpaper that shows `media`, with sliders for its look.
+fn imported(media: Vec<u8>, id: &str, title: &str, by: &str, rows: Option<u32>, fps: u32) -> format::Files {
+    let title: String = title.chars().filter(|c| !c.is_control()).take(60).collect();
     let slider = |name: &str, label: &str, default: f32, max: f32| {
         serde_json::json!({"name": name, "label": label, "type": "float", "default": default, "min": 0.0, "max": max})
     };
@@ -284,13 +306,12 @@ fn import(media: Vec<u8>, file: &std::path::Path, id: &str, by: &str, rows: Opti
     if let Some(rows) = rows {
         m["rows"] = rows.into();
     }
-    let files = [
+    [
         ("wallpaper.json".into(), manifest(m)),
         ("shader.glsl".into(), include_str!("../runtime/new_media.glsl").into()),
         ("media.bin".into(), media),
-    ];
-    println!("Only publish pictures you made or have the rights to.");
-    save_new(id, files.into())
+    ]
+    .into()
 }
 
 fn search(text: &str, include: &[String], exclude: &[String], json: bool) -> Result<(), String> {

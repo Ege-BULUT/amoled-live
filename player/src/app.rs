@@ -3,10 +3,12 @@
 //! There is no local web server. The page talks to `answer` through a private URL
 //! scheme that only this window can reach.
 use crate::{
+    autostart,
     config::{self, Config, Saved},
     format::{self, Overrides, Wallpaper},
     gallery, gpu, pack,
 };
+use base64::Engine;
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Mutex};
 use winit::{
@@ -30,14 +32,32 @@ const SITE: &[(&str, &str, &[u8])] = &[
     ("archivo.woff2", "font/woff2", include_bytes!("../../site/archivo.woff2")),
     ("archivo-ext.woff2", "font/woff2", include_bytes!("../../site/archivo-ext.woff2")),
 ];
-const POLICY: &str = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'";
+const POLICY: &str = "default-src 'self'; img-src 'self' blob: data:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'";
+
+const MAX_UPLOAD: usize = 64 << 20;
+
+fn upload() -> std::sync::MutexGuard<'static, Option<Vec<u8>>> {
+    static UPLOAD: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+    UPLOAD.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct App {
     window: Option<(WebView, Window)>,
 }
 
 pub fn run() -> Result<(), String> {
-    let events = EventLoop::new().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+        // The Linux webview is a GTK widget, and winit can host it on X11 only.
+        // SAFETY: called before any other thread exists.
+        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+        gtk::init().map_err(|e| e.to_string())?;
+    }
+    #[allow(unused_mut)]
+    let mut builder = EventLoop::builder();
+    #[cfg(target_os = "linux")]
+    winit::platform::x11::EventLoopBuilderExtX11::with_x11(&mut builder);
+    let events = builder.build().map_err(|e| e.to_string())?;
     events.run_app(&mut App { window: None }).map_err(|e| e.to_string())
 }
 
@@ -60,6 +80,18 @@ impl ApplicationHandler for App {
                 .with_asynchronous_custom_protocol("amoled".into(), |_, request, reply| {
                     std::thread::spawn(move || reply.respond(answer(request.uri().path(), request.uri().query())));
                 })
+                .with_new_window_req_handler(|url, _| {
+                    // Only our own repository opens, and it opens in the real browser.
+                    if url.starts_with("https://github.com/Ege-BULUT/amoled-live/") {
+                        browse(&url);
+                    }
+                    wry::NewWindowResponse::Deny
+                })
+                .with_ipc_handler(|message| {
+                    // Files are too long for a query string. The next `import` call picks this up.
+                    let bytes = base64::prelude::BASE64_STANDARD.decode(message.body());
+                    *upload() = bytes.ok().filter(|b| b.len() <= MAX_UPLOAD);
+                })
                 .with_url(if cfg!(windows) { "http://amoled.localhost/" } else { "amoled://localhost/" })
                 .build(&window)
                 .map_err(|e| e.to_string())?;
@@ -79,6 +111,20 @@ impl ApplicationHandler for App {
             events.exit();
         }
     }
+
+    #[cfg(target_os = "linux")]
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        let soon = std::time::Instant::now() + std::time::Duration::from_millis(8);
+        events.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(soon));
+    }
+}
+
+fn browse(url: &str) {
+    let program = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+    let _ = Command::new(program).arg(url).spawn();
 }
 
 fn answer(path: &str, query: Option<&str>) -> Response<Cow<'static, [u8]>> {
@@ -218,7 +264,7 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
             let applied = c.wallpaper.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             return Ok(json!({
                 "installed": installed(), "favorites": c.favorites, "saved": c.saved,
-                "applied": applied, "enabled": c.enabled && c.wallpaper.is_some(),
+                "applied": applied, "enabled": c.enabled && c.wallpaper.is_some(), "autostart": autostart::is_on(),
             }));
         }
         "install" => gallery::install(id).map(drop)?,
@@ -271,6 +317,7 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
                 start_player()?;
             }
         }
+        "autostart" => autostart::set(input["on"].as_bool() == Some(true))?,
         "remix" => {
             let from = input["from"].as_str().filter(|f| format::is_slug(f)).ok_or("bad id")?;
             needs_id()?;
@@ -296,6 +343,28 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
                 m["rows"] = input["rows"].clone();
             }
             files.insert("wallpaper.json".into(), crate::manifest(m));
+            Wallpaper::from_files(&files)?;
+            pack::write_folder(&files, &dir)?;
+        }
+        "import" => {
+            needs_id()?;
+            if dir.exists() {
+                return Err(format!("'{id}' is already in your library"));
+            }
+            let bytes = upload().take().ok_or("the file did not arrive")?;
+            // Videos arrive as finished frames, decoded by the page. Pictures arrive as they are.
+            let media = if bytes.starts_with(b"AMED") {
+                bytes
+            } else {
+                let kind = input["kind"].as_str().filter(|k| k.len() < 6 && k.chars().all(|c| c.is_ascii_alphanumeric()));
+                let file = config::dir().join(format!("import.{}", kind.ok_or("unknown file type")?));
+                fs::write(&file, bytes).map_err(|e| e.to_string())?;
+                let made = crate::media::import(&file, 320, 15, 12.0);
+                let _ = fs::remove_file(&file);
+                made?
+            };
+            let text = |key: &str| input[key].as_str().unwrap_or("").to_string();
+            let files = crate::imported(media, id, &text("title"), &text("author"), Some(90), 15);
             Wallpaper::from_files(&files)?;
             pack::write_folder(&files, &dir)?;
         }

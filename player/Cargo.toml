@@ -16,7 +16,7 @@ pollster = "1.0.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
-ureq = "3.6.1"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "metal", "dx12", "vulkan", "gles", "wgsl", "naga-ir"] }
 winit = "0.30.13"
 wry = "0.58.2"
@@ -47,6 +47,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11rb = "0.13"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
 
 [dev-dependencies]
 epaint_default_fonts = "0.38.1"

@@ -1,0 +1,50 @@
+# Builds the public gallery from `main` and signs it.
+name: Gallery
+on:
+  push:
+    branches: [main]
+    paths: ["wallpapers/**", "site/**", "player/**", "tools/**", ".github/workflows/gallery.yml"]
+  schedule:
+    - cron: "17 * * * *" # likes, for the hot and top lists
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: gallery
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { contents: read, issues: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false } # full history: dates come from it
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: player/target/release/amoled
+          key: amoled-linux-${{ hashFiles('player/**', 'site/**') }}
+      - run: tools/ci-setup.sh
+      - run: node tools/likes.js likes.json
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+      - run: player/target/release/amoled index wallpapers -o dist --likes likes.json
+      - run: cp site/* dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: unsigned, path: dist, retention-days: 1 }
+  # The key lives in its own job, away from everything that reads strangers' files.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: read, pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: unsigned, path: dist }
+      - run: node tools/sign.js dist/index.json
+        env: { AMOLED_SIGNING_KEY: "${{ secrets.AMOLED_SIGNING_KEY }}" }
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: dist }
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

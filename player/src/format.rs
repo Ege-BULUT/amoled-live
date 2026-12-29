@@ -401,6 +401,10 @@ pub fn read_folder(dir: &Path) -> Result<Files, String> {
         let name = entry.file_name().to_string_lossy().into_owned();
         // Notes and editor leftovers are fine locally, they just never enter a package.
         if FILES.contains(&name.as_str()) {
+            // A link could pull a private file of this machine into a public package.
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                return Err(format!("{name}: must be a plain file"));
+            }
             let bytes = fs::read(entry.path()).map_err(|e| format!("{name}: {e}"))?;
             files.insert(name, bytes);
         }

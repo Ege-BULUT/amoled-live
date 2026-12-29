@@ -1,0 +1,44 @@
+# Checks wallpaper pull requests. The tools come from `main`; the pull request is
+# only read as data, so a stranger's change never runs here.
+name: Check wallpapers
+on:
+  pull_request:
+    paths: ["wallpapers/**"]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: base, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.head.sha }}", path: head, persist-credentials: false }
+      - name: Who may change what
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          BASE: base
+          HEAD: head
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --paginate \
+            -q '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > changes.tsv
+          node base/tools/policy.js < changes.tsv
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: base/player/target/release/amoled
+          key: amoled-linux-${{ hashFiles('base/player/**', 'base/site/**') }}
+      - name: Build the tools from main
+        run: base/tools/ci-setup.sh
+      - name: Compile, render and pack every wallpaper
+        run: base/player/target/release/amoled index head/wallpapers -o preview
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: posters, path: preview/t, retention-days: 14 }

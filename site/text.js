@@ -5,7 +5,7 @@ const tr = {
   day: 'Bugün', week: 'Bu hafta', month: 'Bu ay', year: 'Bu yıl', all: 'Tüm zamanlar',
   filters: 'Filtreler', categories: 'Kategori', styles: 'Stil', tags: 'Etiket', clear: 'Filtreleri temizle',
   none: 'işaretsiz', in: 'dahil', out: 'hariç', others: 'Diğerleri',
-  power: 'Canlı duvar kağıdı', install: 'Yükle', installing: 'Yükleniyor…', apply: 'Masaüstüne uygula', applied: 'Masaüstünde',
+  power: 'Canlı duvar kağıdı', login: 'Girişte başlat', install: 'Yükle', installing: 'Yükleniyor…', apply: 'Masaüstüne uygula', applied: 'Masaüstünde',
   addFavorite: 'Favorilere ekle', removeFavorite: 'Favorilerden çıkar', remove: 'Sil', removed: '{0} silindi.', undo: 'Geri al',
   remix: 'Remix yap', remixOf: 'Bunun remixi: {0}', remixes: 'Remixler', by: '{0} yaptı', details: 'Özellikler',
   canvas: 'ASCII boyutu', characters: '{0} satır', toAscii: 'ASCII’ye çevir', reset: 'Ayarları sıfırla',
@@ -15,6 +15,8 @@ const tr = {
   emptySearch: 'Bu arama ve filtrelerle eşleşen yok.', offline: 'Galeriye ulaşılamadı: {0}',
   remixTitle: 'Remixinin adı', yourName: 'Adın', create: 'Oluştur', cancel: 'Vazgeç',
   remixHint: 'Slider’ların şu anki hali remixinin başlangıç ayarı olur.', remixDone: '{0} kitaplığında.',
+  make: 'Görselden yap', makeTitle: 'Resim, GIF veya videodan ASCII', file: 'Dosya', wallpaperName: 'Adı', working: 'Çevriliyor…',
+  makeHint: 'En çok 12 saniye alınır. ASCII boyutu, kontrast ve renk sonradan slider’larla değişir.', like: 'Beğen (GitHub)',
   failed: 'Olmadı: {0}', local: 'yalnızca bu bilgisayarda', previewFailed: 'Önizleme çalışmadı: {0}',
 };
 const en = {
@@ -24,7 +26,7 @@ const en = {
   day: 'Today', week: 'This week', month: 'This month', year: 'This year', all: 'All time',
   filters: 'Filters', categories: 'Category', styles: 'Style', tags: 'Tag', clear: 'Clear filters',
   none: 'not set', in: 'included', out: 'excluded', others: 'Everything else',
-  power: 'Live wallpaper', install: 'Install', installing: 'Installing…', apply: 'Use on desktop', applied: 'On your desktop',
+  power: 'Live wallpaper', login: 'Start at login', install: 'Install', installing: 'Installing…', apply: 'Use on desktop', applied: 'On your desktop',
   addFavorite: 'Add to favorites', removeFavorite: 'Remove from favorites', remove: 'Delete', removed: '{0} deleted.', undo: 'Undo',
   remix: 'Make a remix', remixOf: 'Remix of {0}', remixes: 'Remixes', by: 'by {0}', details: 'Properties',
   canvas: 'ASCII size', characters: '{0} rows', toAscii: 'Turn into ASCII', reset: 'Reset settings',
@@ -34,6 +36,8 @@ const en = {
   emptySearch: 'Nothing matches this search and these filters.', offline: 'Could not reach the gallery: {0}',
   remixTitle: 'Name of your remix', yourName: 'Your name', create: 'Create', cancel: 'Cancel',
   remixHint: 'The sliders as they are now become its starting settings.', remixDone: '{0} is in your library.',
+  make: 'Make from a picture', makeTitle: 'ASCII from an image, GIF or video', file: 'File', wallpaperName: 'Name', working: 'Converting…',
+  makeHint: 'Uses up to 12 seconds. ASCII size, contrast and colour stay adjustable with the sliders.', like: 'Like (GitHub)',
   failed: 'That did not work: {0}', local: 'only on this computer', previewFailed: 'The preview did not run: {0}',
 };
 export const language = navigator.language.startsWith('tr') ? 'tr' : 'en';

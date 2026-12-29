@@ -33,11 +33,14 @@ async function refresh() {
     const s = await api('state');
     state.installed = new Map(s.installed.map(w => [w.manifest.id, w]));
     state.favorites = new Set(s.favorites);
-    Object.assign(state, { saved: s.saved, applied: s.applied, enabled: s.enabled });
+    Object.assign(state, { saved: s.saved, applied: s.applied, enabled: s.enabled, autostart: s.autostart });
+    // Android starts its own wallpapers, so it reports no such setting.
+    $('login').hidden = s.autostart === undefined;
   } else {
     state.favorites = new Set(JSON.parse(localStorage.favorites ?? '[]'));
   }
   $('power').querySelector('input').checked = state.enabled;
+  $('login').querySelector('input').checked = state.autostart;
 }
 
 const nobody = { day: 0, week: 0, month: 0, year: 0, all: 0 };
@@ -238,6 +241,7 @@ function renderPanel() {
     ...m.params.map(p => control(id, p)),
     h('button', { type: 'button', className: 'link soft', onclick: () => { change(id, s => { s.params = {}; s.rows = null; }); renderPanel(); } }, t('reset')),
     h('div', { className: 'labels' }, ...labelsOf(w).map(l => h('button', { type: 'button', className: 'link soft', onclick: () => setMark(l, 'in') }, l))),
+    w.issue && h('p', {}, h('a', { href: `https://github.com/Ege-BULUT/amoled-live/issues/${w.issue}`, target: '_blank', rel: 'noopener' }, `${t('like')} ${w.likes.all}`)),
     h('p', { className: 'soft' }, [w.off != null && t('off', Math.round(w.off * 100)), w.bytes && t('size', Math.ceil(w.bytes / 1024))].filter(Boolean).join(', ')),
     ...(remixes.length ? [h('h3', {}, t('remixes')), ...remixes.map(r => h('p', {}, h('button', { type: 'button', className: 'link', onclick: () => select(r.manifest.id) }, r.manifest.title), ` ${t('by', r.manifest.author)}`))] : []),
     state.app && h('div', { className: 'foot' },
@@ -287,19 +291,83 @@ function remix(id) {
     if (e.submitter?.value === 'cancel') return;
     e.preventDefault();
     localStorage.name = author.value;
-    const slug = title.value.toLowerCase().replaceAll('ı', 'i').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
-    const name = slug.length < 3 ? `remix-${Date.now().toString(36)}` : slug;
+    const name = slugOf(title.value);
     const made = await update(() => api('remix', { from: id, id: name, title: title.value, author: author.value, ...settings(id) }));
-    if (!made) return;
-    dialog.close();
-    state.tab = 'installed';
-    render();
-    select(name);
-    toast(t('remixDone', title.value));
+    if (made) show(name, t('remixDone', title.value));
   } }, h('p', { className: 'soft' }, t('remixHint')), h('label', {}, t('remixTitle'), title), h('label', {}, t('yourName'), author),
   h('div', { className: 'actions' }, h('button', { className: 'main' }, t('create')), h('button', { value: 'cancel', formNoValidate: true }, t('cancel')))));
   dialog.showModal();
   title.select();
+}
+
+// "Gece Şatosu 2" -> "gece-satosu-2"
+function slugOf(title) {
+  const slug = title.toLowerCase().replaceAll('ı', 'i').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '');
+  return slug.length < 3 ? `my-${Date.now().toString(36)}` : slug;
+}
+async function show(id, message) {
+  $('dialog').close();
+  state.tab = 'installed';
+  render();
+  select(id);
+  toast(message);
+}
+
+function makeFromPicture() {
+  const file = h('input', { type: 'file', required: true, accept: 'image/*,video/*' });
+  const title = h('input', { type: 'text', required: true, maxLength: 60 });
+  const author = h('input', { type: 'text', required: true, maxLength: 40, value: localStorage.name ?? '' });
+  const go = h('button', { className: 'main' }, t('create'));
+  file.onchange = () => { title.value ||= file.files[0]?.name.replace(/\.[^.]+$/, '').slice(0, 60) ?? ''; };
+  $('dialog').replaceChildren(h('form', { method: 'dialog', onsubmit: async e => {
+    if (e.submitter?.value === 'cancel') return;
+    e.preventDefault();
+    localStorage.name = author.value;
+    go.disabled = true;
+    go.textContent = t('working');
+    const picked = file.files[0], id = slugOf(title.value);
+    const made = await update(async () => {
+      const video = picked.type.startsWith('video/');
+      await send(video ? await framesOf(picked) : new Uint8Array(await picked.arrayBuffer()));
+      return api('import', { id, title: title.value, author: author.value, kind: picked.name.split('.').pop().toLowerCase() });
+    });
+    go.disabled = false;
+    go.textContent = t('create');
+    if (made) show(id, t('remixDone', title.value));
+  } }, h('h2', {}, t('makeTitle')), h('p', { className: 'soft' }, t('makeHint')),
+  h('label', {}, t('file'), file), h('label', {}, t('wallpaperName'), title), h('label', {}, t('yourName'), author),
+  h('div', { className: 'actions' }, go, h('button', { value: 'cancel', formNoValidate: true }, t('cancel')))));
+  $('dialog').showModal();
+}
+async function send(bytes) {
+  const url = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(new Blob([bytes])); });
+  window.ipc.postMessage(url.slice(url.indexOf(',') + 1));
+}
+// The webview already knows how to decode video, so no ffmpeg is needed here.
+async function framesOf(file, fps = 12, seconds = 12, side = 320) {
+  const video = h('video', { muted: true, playsInline: true, preload: 'auto', src: URL.createObjectURL(file) });
+  const on = name => new Promise((ok, fail) => { video.addEventListener(name, ok, { once: true }); video.addEventListener('error', () => fail(new Error(video.error?.message || 'video')), { once: true }); });
+  await on('loadeddata');
+  const scale = Math.min(1, side / Math.max(video.videoWidth, video.videoHeight));
+  const [w, height] = [video.videoWidth, video.videoHeight].map(n => Math.max(2, Math.floor(n * scale)));
+  const count = Math.max(1, Math.min(Math.floor(video.duration * fps), fps * seconds, Math.floor((24 << 20) / (w * height * 2))));
+  const ink = new OffscreenCanvas(w, height).getContext('2d', { willReadFrequently: true });
+  const raw = new Uint16Array(w * height * count);
+  for (let i = 0; i < count; i++) {
+    const ready = on('seeked');
+    video.currentTime = (i + 0.5) / fps;
+    await ready;
+    ink.drawImage(video, 0, 0, w, height);
+    const px = ink.getImageData(0, 0, w, height).data;
+    for (let p = 0, o = i * w * height; p < px.length; p += 4) raw[o++] = px[p] >> 3 << 11 | px[p + 1] >> 2 << 5 | px[p + 2] >> 3;
+  }
+  URL.revokeObjectURL(video.src);
+  for (let i = raw.length - 1; i >= w * height; i--) raw[i] ^= raw[i - w * height];
+  const body = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  const head = new DataView(new ArrayBuffer(12));
+  [...'AMED'].forEach((c, i) => head.setUint8(i, c.charCodeAt(0)));
+  [w, height, count, fps].forEach((n, i) => head.setUint16(4 + i * 2, n, true));
+  return new Uint8Array(await new Blob([head.buffer, body]).arrayBuffer());
 }
 
 let hide;
@@ -357,6 +425,8 @@ $('query').ariaLabel = t('search');
 $('show-filters').textContent = t('filters');
 $('show-filters').onclick = () => $('filters').classList.toggle('open');
 $('power').querySelector('span').textContent = t('power');
+$('login').querySelector('span').textContent = t('login');
+$('login').querySelector('input').onchange = e => update(() => api('autostart', { on: e.target.checked }));
 $('power').querySelector('input').onchange = e => update(() => api('enabled', { on: e.target.checked }));
 const options = (box, label, names, value, pick) => {
   box.ariaLabel = label;
@@ -388,7 +458,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 state.app = location.protocol === 'amoled:' || location.hostname === 'amoled.localhost';
-$('power').hidden = !state.app;
+$('power').hidden = $('make').hidden = !state.app;
+$('make').textContent = t('make');
+$('make').onclick = makeFromPicture;
 try {
   const r = await fetch('index.json');
   if (!r.ok) throw new Error(await r.text());
