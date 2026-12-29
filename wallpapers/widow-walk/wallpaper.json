@@ -7,6 +7,7 @@
   "categories": ["ascii-art"],
   "styles": ["minimal", "cinematic"],
   "tags": ["spider", "spider-web", "gothic", "insects", "interactive"],
+  "poster": 8,
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 96,

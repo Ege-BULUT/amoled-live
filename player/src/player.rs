@@ -63,6 +63,11 @@ pub enum Source {
 }
 
 pub fn run(source: Source) -> Result<(), String> {
+    let lock = config::lock();
+    if matches!(source, Source::Config) && lock.is_none() {
+        return Err("the player is already running".into());
+    }
+    let _lock = matches!(source, Source::Config).then_some(lock);
     #[allow(unused_mut)]
     let mut builder = EventLoop::builder();
     let preview = matches!(source, Source::Preview(_));
@@ -145,7 +150,15 @@ impl Player {
             }
             return;
         }
-        let Some(dir) = &self.settings.wallpaper else { return };
+        let Some(dir) = &self.settings.wallpaper else {
+            // Nothing chosen: give the real desktop back.
+            self.wallpaper = None;
+            for s in &mut self.screens {
+                s.scene = None;
+                s.window.set_visible(false);
+            }
+            return;
+        };
         match Wallpaper::load(dir) {
             Ok(w) => {
                 self.wallpaper = Some(w);
@@ -162,7 +175,10 @@ impl Player {
         let (Some(gpu), Some(w)) = (&self.gpu, &self.wallpaper) else { return };
         for screen in &mut self.screens {
             match Scene::new(gpu, w, self.settings.rows, &self.settings.params, screen.config.format) {
-                Ok(scene) => screen.scene = Some(scene),
+                Ok(scene) => {
+                    screen.scene = Some(scene);
+                    screen.window.set_visible(true);
+                }
                 Err(e) => eprintln!("{}: {e}", w.manifest.id),
             }
         }
@@ -191,7 +207,8 @@ impl Player {
             attributes = host::attributes(attributes.with_decorations(false).with_resizable(false))
                 .with_position(position)
                 .with_inner_size(size)
-                .with_active(false);
+                .with_active(false)
+                .with_visible(false);
         }
         let window = Arc::new(events.create_window(attributes).map_err(|e| e.to_string())?);
         if !self.preview {
@@ -332,6 +349,9 @@ impl ApplicationHandler for Player {
         if now - self.checked > Duration::from_millis(300) {
             self.checked = now;
             self.reload(false);
+            if !self.preview && !self.settings.enabled {
+                return events.exit();
+            }
             if !self.preview {
                 for s in &mut self.screens {
                     s.covered = host::covered(&s.window);

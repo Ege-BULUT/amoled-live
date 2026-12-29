@@ -1,5 +1,7 @@
+mod app;
 mod config;
 mod format;
+mod gallery;
 mod gpu;
 mod media;
 mod pack;
@@ -13,11 +15,13 @@ use std::path::PathBuf;
 #[command(name = "amoled", version, about = "Live wallpapers that keep your pixels off")]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the app (also what happens with no command)
+    App,
     /// Validate a wallpaper folder, compile it for every platform and measure it
     Check { dir: PathBuf },
     /// Render still frames to a PNG contact sheet
@@ -35,6 +39,74 @@ enum Command {
     },
     /// Change parameters of the wallpaper on the desktop while it runs
     Tune { params: Vec<String> },
+    /// Start a new wallpaper from a small working example
+    New {
+        id: String,
+        #[arg(long)]
+        by: String,
+        /// Draw characters instead of pixels
+        #[arg(long)]
+        ascii: bool,
+    },
+    /// Copy a gallery wallpaper, or a local folder, to make your own version
+    Remix {
+        /// Gallery id or local folder
+        from: String,
+        id: String,
+        /// The name shown on your remix. No account needed
+        #[arg(long)]
+        by: String,
+    },
+    /// Turn an image, GIF or video into an ASCII wallpaper
+    Import {
+        file: PathBuf,
+        id: String,
+        #[arg(long)]
+        by: String,
+        /// Characters along the short side: ASCII canvas size
+        #[arg(long, default_value_t = 90)]
+        rows: u32,
+        /// Longest side of the stored frames in pixels
+        #[arg(long, default_value_t = 320, value_parser = clap::value_parser!(u32).range(32..=1024))]
+        size: u32,
+        #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u32).range(1..=60))]
+        fps: u32,
+        #[arg(long, default_value_t = 12.0)]
+        seconds: f32,
+        /// Keep the picture as pixels
+        #[arg(long)]
+        pixels: bool,
+    },
+    /// Download a gallery wallpaper to the local library
+    Get { id: String },
+    /// Search the gallery
+    Search {
+        text: Vec<String>,
+        /// Only wallpapers with this tag, category or style. Repeat for more
+        #[arg(long = "with")]
+        include: Vec<String>,
+        /// Hide wallpapers with this tag, category or style. Repeat for more
+        #[arg(long = "without")]
+        exclude: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a wallpaper folder as one .amoled file
+    Pack { dir: PathBuf, out: PathBuf },
+    /// Build the gallery: packages, posters and the signed index (used by CI)
+    Index {
+        #[arg(default_value = "wallpapers")]
+        source: PathBuf,
+        #[arg(short, long, default_value = "dist")]
+        out: PathBuf,
+        #[arg(long)]
+        likes: Option<PathBuf>,
+    },
+    /// Create a signing key pair for a gallery
+    Keygen {
+        /// File for the private key. The public key is printed
+        secret: PathBuf,
+    },
     /// Freeze or continue the desktop wallpaper
     Pause,
     Resume,
@@ -94,12 +166,26 @@ fn parse_params(w: &Wallpaper, pairs: &[String]) -> Result<Overrides, String> {
 }
 
 fn main() {
-    let result = match Cli::parse().command {
+    let result = match Cli::parse().command.unwrap_or(Command::App) {
+        Command::App => app::run(),
         Command::Check { dir } => check(&dir),
         Command::Render(args) => render(args),
         Command::Preview { dir } => player::run(player::Source::Preview(dir)),
         Command::Set { dir, rows, params } => set(&dir, rows, &params),
         Command::Tune { params } => tune(&params),
+        Command::New { id, by, ascii } => new(&id, &by, ascii),
+        Command::Remix { from, id, by } => remix(&from, &id, &by),
+        Command::Import { file, id, by, rows, size, fps, seconds, pixels } => media::import(&file, size, fps, seconds)
+            .and_then(|bytes| import(bytes, &file, &id, &by, (!pixels).then_some(rows), fps)),
+        Command::Get { id } => gallery::install(&id).map(|dir| println!("{}", dir.display())),
+        Command::Search { text, include, exclude, json } => search(&text.join(" "), &include, &exclude, json),
+        Command::Pack { dir, out } => format::read_folder(&dir)
+            .and_then(|f| pack::pack(&f))
+            .and_then(|bytes| std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))),
+        Command::Index { source, out, likes } => {
+            gallery::build(&source, &out, likes.as_deref(), std::env::var("AMOLED_SIGNING_KEY").ok())
+        }
+        Command::Keygen { secret } => keygen(&secret),
         Command::Pause => edit_config(|c| c.paused = true),
         Command::Resume => edit_config(|c| c.paused = false),
         Command::Run => player::run(player::Source::Config),
@@ -131,6 +217,124 @@ fn set(dir: &std::path::Path, rows: Option<u32>, params: &[String]) -> Result<()
         c.paused = false;
     })?;
     println!("{} is set. `amoled run` shows it if the player is not running yet.", w.manifest.title);
+    Ok(())
+}
+
+fn save_new(id: &str, files: format::Files) -> Result<(), String> {
+    let dir = PathBuf::from(id);
+    if dir.exists() {
+        return Err(format!("{id} already exists here"));
+    }
+    Wallpaper::from_files(&files)?;
+    pack::write_folder(&files, &dir)?;
+    println!("{id}/ is ready.\n  amoled preview {id}   see it, reloads on save\n  amoled check {id}     validate and measure");
+    Ok(())
+}
+
+fn manifest(value: serde_json::Value) -> Vec<u8> {
+    (serde_json::to_string_pretty(&value).unwrap() + "\n").into_bytes()
+}
+
+fn new(id: &str, by: &str, ascii: bool) -> Result<(), String> {
+    let mut m = serde_json::json!({
+        "format": 1, "id": id, "title": id.replace('-', " "), "author": by,
+        "description": "Describe what moves and what it reacts to.",
+        "categories": [if ascii { "ascii-art" } else { "abstract" }], "styles": ["minimal"], "tags": [],
+        "license": "CC-BY-4.0", "draws": if ascii { "cells" } else { "pixels" }, "fps": 30,
+        "params": [
+            {"name": "tint", "label": "Tint", "type": "color", "default": "#7aa2ff"},
+            {"name": "speed", "label": "Speed", "type": "float", "default": 0.4, "min": 0.0, "max": 2.0}
+        ]
+    });
+    if ascii {
+        m["rows"] = 80.into();
+    }
+    let shader = if ascii { include_str!("../runtime/new_cells.glsl") } else { include_str!("../runtime/new_pixels.glsl") };
+    save_new(id, [("wallpaper.json".into(), manifest(m)), ("shader.glsl".into(), shader.into())].into())
+}
+
+fn remix(from: &str, id: &str, by: &str) -> Result<(), String> {
+    let local = PathBuf::from(from);
+    let dir = if local.join("wallpaper.json").exists() { local } else { gallery::install(from)? };
+    let mut files = format::read_folder(&dir)?;
+    let mut m: serde_json::Value = serde_json::from_slice(&files["wallpaper.json"]).map_err(|e| e.to_string())?;
+    m["remixOf"] = m["id"].take();
+    m["id"] = id.into();
+    m["author"] = by.into();
+    m["title"] = format!("{} remix", m["title"].as_str().unwrap_or("")).into();
+    files.insert("wallpaper.json".into(), manifest(m));
+    save_new(id, files)
+}
+
+fn import(media: Vec<u8>, file: &std::path::Path, id: &str, by: &str, rows: Option<u32>, fps: u32) -> Result<(), String> {
+    let name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let title: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+    let slider = |name: &str, label: &str, default: f32, max: f32| {
+        serde_json::json!({"name": name, "label": label, "type": "float", "default": default, "min": 0.0, "max": max})
+    };
+    let mut m = serde_json::json!({
+        "format": 1, "id": id, "title": title, "author": by, "description": "Made from a picture.",
+        "categories": ["ascii-art"], "styles": ["minimal"], "tags": ["imported"], "license": "CC-BY-4.0",
+        "draws": "pixels", "fps": fps.clamp(1, 30), "scale": 1.0,
+        "params": [
+            slider("gain", "Brightness", 1.0, 3.0), slider("contrast", "Contrast", 1.15, 3.0),
+            slider("color", "Colour", 1.0, 2.0), slider("black", "Black point", 0.08, 0.6)
+        ]
+    });
+    if let Some(rows) = rows {
+        m["rows"] = rows.into();
+    }
+    let files = [
+        ("wallpaper.json".into(), manifest(m)),
+        ("shader.glsl".into(), include_str!("../runtime/new_media.glsl").into()),
+        ("media.bin".into(), media),
+    ];
+    println!("Only publish pictures you made or have the rights to.");
+    save_new(id, files.into())
+}
+
+fn search(text: &str, include: &[String], exclude: &[String], json: bool) -> Result<(), String> {
+    let words: Vec<String> = text.to_lowercase().split_whitespace().map(String::from).collect();
+    let (index, ..) = gallery::index()?;
+    let labels = |w: &gallery::Entry| -> Vec<String> {
+        ["categories", "styles", "tags"]
+            .iter()
+            .flat_map(|f| w.manifest[f].as_array().into_iter().flatten())
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect()
+    };
+    let mut found: Vec<_> = index
+        .wallpapers
+        .iter()
+        .filter(|w| {
+            let labels = labels(w);
+            let hay = format!("{} {} {} {} {}", w.text("id"), w.text("title"), w.text("author"), w.text("description"), labels.join(" ")).to_lowercase();
+            words.iter().all(|word| hay.contains(word))
+                && include.iter().all(|l| labels.contains(l))
+                && !exclude.iter().any(|l| labels.contains(l))
+        })
+        .collect();
+    found.sort_by_key(|w| std::cmp::Reverse((w.likes.all, w.created)));
+    if json {
+        println!("{}", serde_json::to_string_pretty(&found).unwrap());
+    } else {
+        for w in &found {
+            println!("{:<24} {:<28} {}  [{}]", w.text("id"), w.text("title"), w.text("author"), labels(w).join(", "));
+        }
+    }
+    Ok(())
+}
+
+fn keygen(path: &std::path::Path) -> Result<(), String> {
+    use std::io::Write;
+    let (secret, public) = pack::generate_key()?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    file.write_all(secret.as_bytes()).map_err(|e| e.to_string())?;
+    println!("{public}");
     Ok(())
 }
 

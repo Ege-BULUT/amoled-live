@@ -63,6 +63,9 @@ pub struct Manifest {
     /// Internal render resolution relative to the display.
     #[serde(default = "default_scale")]
     pub scale: f32,
+    /// Second shown on the poster in the gallery.
+    #[serde(default = "default_poster")]
+    pub poster: f32,
     #[serde(default)]
     pub params: Vec<Param>,
 }
@@ -88,6 +91,9 @@ fn is_zero(v: &f32) -> bool {
 }
 fn default_fps() -> u32 {
     30
+}
+fn default_poster() -> f32 {
+    6.0
 }
 fn default_scale() -> f32 {
     0.75
@@ -245,6 +251,7 @@ impl Wallpaper {
         need(["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"].contains(&m.license.as_str()),
             "license must be CC0-1.0, CC-BY-4.0 or CC-BY-SA-4.0, so that remixes stay legal".into());
         need((1..=60).contains(&m.fps), "fps must be 1-60".into());
+        need((1.0..=120.0).contains(&m.poster), "poster must be 1-120 seconds".into());
         need((0.25..=1.0).contains(&m.scale), "scale must be 0.25-1.0".into());
         need(m.params.len() <= MAX_PARAMS, format!("at most {MAX_PARAMS} params"));
         for (i, p) in m.params.iter().enumerate() {

@@ -17,6 +17,7 @@
     "cathedral",
     "stained-glass"
   ],
+  "poster": 12,
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 104,
