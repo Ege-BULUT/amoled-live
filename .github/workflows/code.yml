@@ -3,9 +3,9 @@ name: Code
 on:
   push:
     branches: [main]
-    paths: ["player/**", "site/**", "tools/**", "relay/**", ".github/workflows/code.yml"]
+    paths: &code ["player/**", "site/**", "tools/**", "relay/**", "android/**", ".github/workflows/code.yml"]
   pull_request:
-    paths: ["player/**", "site/**", "tools/**", "relay/**", ".github/workflows/code.yml"]
+    paths: *code
 permissions:
   contents: read
 jobs:
@@ -29,8 +29,21 @@ jobs:
         run: tools/ci-setup.sh packages
       - run: cargo test --release
         working-directory: player
+      - run: cargo build --release
+        working-directory: player
+      - if: runner.os != 'Linux'
+        run: tools/smoke.sh player/target/release/amoled
       - if: runner.os == 'Linux'
         run: |
-          cd player && cargo build --release && cd ..
+          sudo apt-get install -qy xvfb dbus-x11
+          xvfb-run -a dbus-run-session tools/smoke.sh player/target/release/amoled
           player/target/release/amoled index wallpapers -o dist
           npm test
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: ./gradlew --console=plain testDebugUnitTest assembleDebug
+        working-directory: android

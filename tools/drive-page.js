@@ -1,6 +1,6 @@
 // Drives the page in a real browser against a stand-in for the desktop app.
 // Needs dist/ (amoled index) and Playwright:
-//   PLAYWRIGHT=/path/to/playwright/index.js CHROMIUM=/path/to/chromium node tools/ui-test.js [screenshot folder]
+//   PLAYWRIGHT=/path/to/playwright/index.js CHROMIUM=/path/to/chromium node tools/drive-page.js [screenshot folder]
 import fs from 'node:fs';
 import path from 'node:path';
 

@@ -1,0 +1,5 @@
+<resources>
+    <string name="wallpaper_about">Pikselleri kapalı tutan canlı duvar kağıtları. Uygulamadan birini seç.</string>
+    <string name="no_chooser">Bu telefon canlı duvar kağıdını desteklemiyor.</string>
+    <string name="no_webview">amoled-live için Android System WebView gerekli. Yükle veya etkinleştir, sonra uygulamayı yeniden aç.</string>
+</resources>

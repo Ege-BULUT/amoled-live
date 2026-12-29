@@ -1,17 +1,29 @@
-# Push a tag such as v0.1.0 to build the downloads. The release starts as a draft.
+# Push a tag such as v0.1.0 to build and publish the downloads for every system.
+# The tag has to match the version in player/Cargo.toml. v0.2.0-beta.1 becomes a pre-release.
 name: Release
 on:
   push:
     tags: ["v*"]
 permissions: {}
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' player/Cargo.toml | head -1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::player/Cargo.toml says $version"; exit 1; }
   build:
+    needs: version
     strategy:
       matrix:
         include:
           - { os: macos-latest, name: mac }
           - { os: windows-latest, name: windows }
-          - { os: ubuntu-24.04, name: linux }
+          # An old Linux, because programs run on newer systems but not on older ones.
+          - { os: ubuntu-22.04, name: linux }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions: { contents: read }
@@ -21,15 +33,33 @@ jobs:
         with: { persist-credentials: false }
       - run: tools/release.sh ${{ matrix.name }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "${{ matrix.name }}", path: out }
+        with: { name: "${{ matrix.name }}", path: out, if-no-files-found: error }
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          export AMOLED_ANDROID_KEYSTORE="$RUNNER_TEMP/android.p12"
+          base64 -d <<< "$KEYSTORE" > "$AMOLED_ANDROID_KEYSTORE"
+          tools/release.sh android
+        env:
+          KEYSTORE: ${{ secrets.AMOLED_ANDROID_KEYSTORE }}
+          AMOLED_ANDROID_PASSWORD: ${{ secrets.AMOLED_ANDROID_PASSWORD }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: android, path: out, if-no-files-found: error }
   release:
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { path: out, merge-multiple: true }
       - run: |
-          cd out && sha256sum * > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes *
+          cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          [[ $GITHUB_REF_NAME == *-* ]] && kind=--prerelease || kind=--latest
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes $kind *
         env: { GH_TOKEN: "${{ github.token }}" }
