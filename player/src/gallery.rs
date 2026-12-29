@@ -146,13 +146,13 @@ fn source() -> String {
 }
 
 /// The system's own TLS: smaller, and it follows the system's certificates.
-pub fn http() -> ureq::Agent {
+pub fn http(seconds: u64) -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(!source().starts_with("http://127.0.0.1"))
-        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .timeout_global(Some(std::time::Duration::from_secs(seconds)))
         .http_status_as_error(false)
         .build()
         .into()
@@ -164,7 +164,7 @@ pub fn fetch(path: &str, limit: u64) -> Result<Vec<u8>, String> {
     if !base.starts_with("https://") && !base.starts_with("http://127.0.0.1") {
         return fs::read(Path::new(&base).join(path)).map_err(|e| fail(e.to_string()));
     }
-    let mut response = http().get(format!("{base}/{path}")).call().map_err(|e| fail(e.to_string()))?;
+    let mut response = http(60).get(format!("{base}/{path}")).call().map_err(|e| fail(e.to_string()))?;
     if !response.status().is_success() {
         return Err(fail(format!("the server answered {}", response.status().as_u16())));
     }

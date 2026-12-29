@@ -1,4 +1,4 @@
-// Signs dist/index.json with the Ed25519 key in AMOLED_SIGNING_KEY (32 bytes, base64).
+// Signs dist/index.json, or the SHA256SUMS of a release, with the Ed25519 key in AMOLED_SIGNING_KEY (32 bytes, base64).
 import fs from 'node:fs';
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
 
@@ -10,4 +10,4 @@ const own = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarra
 const trusted = fs.readFileSync(new URL('../player/runtime/trusted.pub', import.meta.url), 'utf8').trim();
 if (own !== trusted) throw new Error('this key does not match player/runtime/trusted.pub');
 const file = process.argv[2];
-fs.writeFileSync(file.replace(/\.json$/, '.sig'), sign(null, fs.readFileSync(file), key).toString('base64'));
+fs.writeFileSync(file.replace(/\.json$|$/, '.sig'), sign(null, fs.readFileSync(file), key).toString('base64'));

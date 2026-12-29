@@ -24,7 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, name: mac }
+          # Intel, because jobs for Apple silicon are often cancelled after 15 minutes in the queue.
+          # The app holds both kinds of code, so try the Apple silicon half on a Mac before a tag.
+          - { os: macos-15-intel, name: mac }
           - { os: windows-latest, name: windows }
           # An old Linux, because programs run on newer systems but not on older ones.
           - { os: ubuntu-22.04, name: linux }
@@ -61,14 +63,18 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { path: out, merge-multiple: true }
       - run: |
           cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          node ../tools/sign.js SHA256SUMS # installed copies update themselves only from a signed list
           [[ $GITHUB_REF_NAME == *-* ]] && kind=--prerelease || kind=--latest
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$NOTES" $kind *
         env:
           GH_TOKEN: ${{ github.token }}
+          AMOLED_SIGNING_KEY: ${{ secrets.AMOLED_SIGNING_KEY }}
           NOTES: |
             | System | Install | Portable |
             |---|---|---|
@@ -79,4 +85,4 @@ jobs:
 
             The programs are not registered with Apple or Microsoft, so both warn the first time you open them. On a Mac, open System Settings, Privacy & Security, and choose Open Anyway. On Windows, choose More info, then Run anyway. Android asks you to allow installs from your browser.
 
-            `SHA256SUMS` lists the checksum of every file.
+            The app updates itself from here unless you switch that off. `SHA256SUMS` lists the checksum of every file, and `SHA256SUMS.sig` signs that list.

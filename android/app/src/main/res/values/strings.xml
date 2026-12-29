@@ -4,4 +4,5 @@
     <string name="no_chooser">This phone does not support live wallpapers.</string>
     <string name="no_webview">amoled-live needs Android System WebView. Install, enable or update it, then open the app again.</string>
     <string name="choose_lock">Now choose an option that includes the lock screen.</string>
+    <string name="allow_install">Switch this on, then come back.</string>
 </resources>

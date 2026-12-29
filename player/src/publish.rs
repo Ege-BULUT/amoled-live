@@ -31,7 +31,7 @@ pub fn run(dir: &Path, yes: bool) -> Result<(), String> {
 }
 
 fn send(relay: &str, package: &[u8]) -> Result<(), String> {
-    let mut reply = crate::gallery::http()
+    let mut reply = crate::gallery::http(60)
         .post(relay)
         .header("Content-Type", "application/octet-stream")
         .send(package)

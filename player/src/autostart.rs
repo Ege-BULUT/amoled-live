@@ -26,7 +26,7 @@ pub fn set(on: bool) -> Result<(), String> {
             _ => Ok(()),
         };
     }
-    let program = crate::config::program()?;
+    let program = crate::config::program();
     let program = program.to_str().ok_or("the program path is not UTF-8")?;
     let text = if cfg!(target_os = "macos") {
         let program = program.replace('&', "&amp;").replace('<', "&lt;");
@@ -63,7 +63,7 @@ pub fn is_on() -> bool {
 }
 #[cfg(windows)]
 pub fn set(on: bool) -> Result<(), String> {
-    let run = format!("\"{}\" run", crate::config::program()?.display());
+    let run = format!("\"{}\" run", crate::config::program().display());
     let done = if on {
         reg(&["add", KEY[0], KEY[1], KEY[2], "/d", &run, KEY[3]])
     } else {

@@ -4,10 +4,13 @@ plugins {
 
 // Debug builds can read a local gallery: ./gradlew assembleDebug -Pgallery=http://10.0.2.2:8123
 val home = "https://ege-bulut.github.io/amoled-live"
-// The desktop player and the Android app share one version number.
-val version = Regex("""(?m)^version = "(.+)"""").find(rootDir.resolve("../player/Cargo.toml").readText())!!.groupValues[1]
+// The desktop player and the Android app share one version number. Read through a provider,
+// so that Gradle's configuration cache notices a new one.
+val cargo = providers.fileContents(layout.projectDirectory.file("../../player/Cargo.toml")).asText
+val version = Regex("""(?m)^version = "(.+)"""").find(cargo.get())!!.groupValues[1]
 val keystore: String? = System.getenv("AMOLED_ANDROID_KEYSTORE")
 val testGallery = providers.gradleProperty("gallery").getOrElse(home)
+val releases = "https://github.com/Ege-BULUT/amoled-live/releases/latest/download"
 
 android {
     namespace = "com.egebulut.amoledlive"
@@ -30,9 +33,11 @@ android {
     buildTypes {
         debug {
             buildConfigField("String", "GALLERY", "\"$testGallery\"")
+            buildConfigField("String", "RELEASES", "\"${providers.gradleProperty("releases").getOrElse(releases)}\"")
         }
         release {
             buildConfigField("String", "GALLERY", "\"$home\"")
+            buildConfigField("String", "RELEASES", "\"$releases\"")
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true

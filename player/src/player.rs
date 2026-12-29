@@ -1,6 +1,6 @@
 //! The desktop player: one window per monitor, underneath everything else.
 use crate::{
-    config::{self, Config},
+    config::{self, Config, modified},
     format::{Overrides, Wallpaper},
     gpu::{Gpu, Input, Passes, Scene},
     screens::{Canvas, Place, canvas, places},
@@ -9,6 +9,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    process::Stdio,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -106,6 +107,9 @@ struct Player {
     stamp: Option<SystemTime>,
     checked: Instant,
     power_checked: Option<Instant>,
+    /// The program file and its time at the start. A newer file means an update.
+    program: (PathBuf, Option<SystemTime>),
+    update_at: Instant,
     battery: bool,
     down: bool,
     slow: u32,
@@ -121,7 +125,7 @@ pub enum Source {
 
 pub fn run(source: Source) -> Result<(), String> {
     let preview = matches!(source, Source::Preview(_));
-    let _lock = if preview { None } else { Some(config::lock("player").ok_or("the player is already running")?) };
+    let lock = if preview { None } else { Some(config::wait_lock("player", true).ok_or("the player is already running")?) };
     #[allow(unused_mut)]
     let mut builder = EventLoop::builder();
     #[cfg(target_os = "macos")]
@@ -147,6 +151,8 @@ pub fn run(source: Source) -> Result<(), String> {
         stamp: None,
         checked: Instant::now(),
         power_checked: None,
+        program: (config::program(), modified(&config::program())),
+        update_at: Instant::now() + Duration::from_secs(60), // the network may not be there yet at login
         battery: false,
         down: false,
         slow: 0,
@@ -157,11 +163,23 @@ pub fn run(source: Source) -> Result<(), String> {
     if !preview && !player.settings.enabled {
         return Err("the live wallpaper is switched off: turn it on in the app, or use `amoled set`".into());
     }
-    events.run_app(&mut player).map_err(|e| e.to_string())
+    events.run_app(&mut player).map_err(|e| e.to_string())?;
+    if player.replaced() {
+        drop(lock);
+        crate::app::start_player()?;
+    }
+    Ok(())
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+/// In a process of its own, so that the download never counts as this one's memory.
+fn update() {
+    let mut command = std::process::Command::new(config::program());
+    command.arg("update").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, config::NO_CONSOLE);
+    if let Ok(mut child) = command.spawn() {
+        std::thread::spawn(move || child.wait());
+    }
 }
 
 fn newest(dir: &Path) -> Option<SystemTime> {
@@ -169,6 +187,11 @@ fn newest(dir: &Path) -> Option<SystemTime> {
 }
 
 impl Player {
+    fn replaced(&self) -> bool {
+        let (program, start) = &self.program;
+        !self.preview && modified(program).is_some_and(|now| Some(now) != *start)
+    }
+
     /// Reads the settings again if they changed.
     fn reload(&mut self) {
         let stamp = match &self.source {
@@ -511,8 +534,14 @@ impl ApplicationHandler for Player {
         if now - self.checked > Duration::from_millis(300) {
             self.checked = now;
             self.reload();
-            if !self.preview && !self.settings.enabled {
+            if !self.preview && !self.settings.enabled || self.replaced() {
                 return events.exit();
+            }
+            if !self.preview && now > self.update_at {
+                self.update_at = now + Duration::from_secs(24 * 3600);
+                if self.settings.auto_update && self.settings.welcomed {
+                    update();
+                }
             }
             if self.gpu.as_ref().is_some_and(Gpu::lost) {
                 self.screens.clear();

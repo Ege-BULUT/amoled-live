@@ -10,6 +10,7 @@ mod player;
 mod publish;
 mod screens;
 mod tray;
+mod update;
 
 use clap::{Parser, Subcommand};
 use format::{Overrides, Wallpaper};
@@ -25,7 +26,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Open the app (also what happens with no command)
-    App,
+    App {
+        #[arg(long, hide = true)]
+        again: bool,
+    },
+    /// Install the newest release over this one
+    Update,
     /// Validate a wallpaper folder, compile it for every platform and measure it
     Check { dir: PathBuf },
     /// Render still frames to a PNG contact sheet
@@ -183,8 +189,14 @@ fn parse_params(w: &Wallpaper, pairs: &[String]) -> Result<Overrides, String> {
 }
 
 fn main() {
-    let result = match Cli::parse().command.unwrap_or(Command::App) {
-        Command::App => app::run(),
+    config::own(); // before anything can move it
+    let result = match Cli::parse().command.unwrap_or(Command::App { again: false }) {
+        Command::App { again } => app::run(again),
+        Command::Update => update::run().map(|found| match found {
+            update::Found::Current => println!("{} is the newest version", update::VERSION),
+            update::Found::Installed(v) => println!("{v} is installed. It runs after the next start"),
+            update::Found::Manual(v) => println!("{v} is out: https://github.com/Ege-BULUT/amoled-live/releases/latest"),
+        }),
         Command::Check { dir } => check(&dir),
         Command::Render(args) => render(args),
         Command::Preview { dir } => player::run(player::Source::Preview(dir)),

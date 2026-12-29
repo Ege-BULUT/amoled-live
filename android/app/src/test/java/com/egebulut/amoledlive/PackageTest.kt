@@ -97,4 +97,13 @@ class PackageTest {
         }
         assertTrue(all.length() > 0)
     }
+
+    @Test
+    fun `only a newer release counts`() {
+        val list = "aa  amoled-live-0.10.0-mac.dmg\nbb  amoled-live-0.10.0-android.apk\n"
+        assertEquals("0.10.0" to "bb", Update.newer(list, "0.9.9"))
+        for (own in listOf("0.10.0", "0.10.1", "1.0.0")) assertNull(Update.newer(list, own))
+        assertNull(Update.newer(list.replace("0.10.0", "../../0.11.0"), "0.9.9"))
+        assertNull(Update.newer("", "0.9.9"))
+    }
 }

@@ -85,7 +85,8 @@ Download the file for your system from [Releases](https://github.com/Ege-BULUT/a
 
 The app is not registered with Apple or Microsoft, so you get a warning the first time you open it. On a Mac, open
 System Settings, Privacy & Security, and choose **Open Anyway**. On Windows, choose **More info**, then **Run
-anyway**. `SHA256SUMS` on the release page lets you check a download.
+anyway**. `SHA256SUMS` on the release page lets you check a download. The app
+updates itself after that, except for the `.deb`, where it tells you that a new version is out.
 
 Or build it yourself (current stable Rust; on Linux `tools/ci-setup.sh packages` installs the libraries it needs):
 
@@ -105,6 +106,10 @@ cargo build --release
 3. The small map above the gallery shows your monitors. Pick one to give it a wallpaper of its own.
 4. Closing the window leaves the wallpaper running. The helmet in the menu bar (the tray on Windows and Linux) opens
    the app again, pauses the wallpaper, or exits and gives you your old desktop back.
+
+Every start looks for new wallpapers. That downloads the list and a small picture of each new one, a few KB. A moving
+picture of about 25 KB follows when you point at it. The wallpaper itself comes down only when you install it. The app also looks for a new version of itself
+and installs it. The first window asks about that, and **Settings** changes it later.
 
 The app window needs about 160 MB of memory on top of the player while it is open, and nothing once you close it.
 

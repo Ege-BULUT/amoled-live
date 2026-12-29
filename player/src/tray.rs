@@ -51,7 +51,7 @@ impl Tray {
     pub fn handle(&self) -> bool {
         while let Ok(id) = self.clicks.try_recv() {
             let done = match id.as_str() {
-                "open" => open_app(),
+                "open" => open_app(false),
                 "pause" => config::edit(|c| c.paused = !c.paused),
                 _ => {
                     // The window goes too. `enabled` stays as it is: the wallpaper is
@@ -68,19 +68,27 @@ impl Tray {
     }
 }
 
-fn open_app() -> Result<(), String> {
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+pub fn open_app(again: bool) -> Result<(), String> {
     // The outermost .app: this process runs from the helper inside it.
-    let bundle = program.ancestors().filter(|p| p.extension().is_some_and(|e| e == "app")).last();
+    let bundle = config::own().ancestors().filter(|p| p.extension().is_some_and(|e| e == "app")).last();
     let mut command = match bundle {
         Some(bundle) if cfg!(target_os = "macos") => {
             let mut open = Command::new("/usr/bin/open");
-            open.arg(bundle);
+            // `open` starts the app with a clean environment.
+            if let Ok(home) = std::env::var("AMOLED_HOME") {
+                open.arg("--env").arg(format!("AMOLED_HOME={home}"));
+            }
+            if again {
+                open.arg("-n").arg(bundle).args(["--args", "app", "--again"]);
+            } else {
+                open.arg(bundle);
+            }
             open
         }
         _ => {
-            let mut app = Command::new(config::program()?);
+            let mut app = Command::new(config::program());
             app.arg("app"); // a second copy only brings the first one forward
+            app.args(again.then_some("--again"));
             app
         }
     };

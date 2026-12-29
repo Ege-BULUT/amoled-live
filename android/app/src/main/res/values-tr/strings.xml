@@ -3,4 +3,5 @@
     <string name="no_chooser">Bu telefon canlı duvar kağıdını desteklemiyor.</string>
     <string name="no_webview">amoled-live için Android System WebView gerekli. Yükle, etkinleştir veya güncelle, sonra uygulamayı yeniden aç.</string>
     <string name="choose_lock">Şimdi kilit ekranını içeren seçeneği seç.</string>
+    <string name="allow_install">Bunu aç, sonra geri dön.</string>
 </resources>

@@ -26,6 +26,7 @@ import kotlin.concurrent.thread
 /** The first one that can unpack a wallpaper (DecompressionStream, deflate-raw). */
 private const val OLDEST_WEBVIEW = 103
 private const val PICK = 1
+private const val ALLOW = 2
 private const val HOST = "amoled.localhost"
 private const val POLICY =
     "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
@@ -124,7 +125,7 @@ class MainActivity : Activity() {
         if (folder.isEmpty()) return typeOf(path) to assets.open(path).use { it.readBytes() }
         val id = path.substringAfter('/').substringBeforeLast('.')
         require(Manifest.isSlug(id)) { "not found" }
-        if (folder == "t" && path.endsWith(".avif")) return "image/avif" to library.moving(id, requireNotNull(version))
+        if (folder in listOf("s", "t") && path.endsWith(".avif")) return "image/avif" to library.picture(folder, id, requireNotNull(version))
         return when (folder) {
             "t" -> "image/jpeg" to if (library.posterFile(id).exists()) library.posterFile(id).readBytes() else library.fetch("t/$id.jpg", 4 shl 20)
             "p" -> "application/octet-stream" to if (library.packageFile(id).exists()) library.packageFile(id).readBytes() else library.download(id)
@@ -146,6 +147,19 @@ class MainActivity : Activity() {
         val screen = input.optString("screen").ifEmpty { null }
         when (name) {
             "state" -> return library.state()
+            "auto_update" -> {
+                library.edit { it.put("auto_update", input.optBoolean("on")).put("welcomed", true) }
+                return done()
+            }
+            "update" -> return Update(applicationContext, library).look()
+            "restart" -> {
+                if (packageManager.canRequestPackageInstalls()) Update(applicationContext, library).install()
+                else runOnUiThread {
+                    Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show()
+                    startActivityForResult(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")), ALLOW)
+                }
+                return done()
+            }
             "enabled" -> {
                 val on = input.optBoolean("on")
                 library.edit { it.put("enabled", on) }
@@ -222,6 +236,8 @@ class MainActivity : Activity() {
 
     @Deprecated("The replacement needs a library")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        // Android may have ended this process when the switch moved. The answer still arrives.
+        if (request == ALLOW && packageManager.canRequestPackageInstalls()) thread { Update(applicationContext, library).install() }
         val at = data?.data ?: return
         thread {
             try {

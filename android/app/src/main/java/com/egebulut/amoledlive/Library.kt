@@ -74,7 +74,7 @@ class Library private constructor(private val app: Context) {
         listeners.forEach { it() }
     }
 
-    private fun write(file: File, bytes: ByteArray) {
+    fun write(file: File, bytes: ByteArray) {
         file.parentFile!!.mkdirs()
         val temporary = File(file.path + ".new")
         temporary.writeBytes(bytes)
@@ -94,6 +94,9 @@ class Library private constructor(private val app: Context) {
                 .put("rect", JSONArray(listOf(i * size[0] * 3 / 2, 0, size[0], size[1])))
         }
         return JSONObject()
+            .put("auto_update", config.optBoolean("auto_update", true))
+            .put("welcomed", config.optBoolean("welcomed"))
+            .put("version", BuildConfig.VERSION_NAME)
             .put("screens", JSONArray(screens))
             .put("backup", keeper.state())
             .put("installed", JSONArray(installed))
@@ -112,14 +115,14 @@ class Library private constructor(private val app: Context) {
         bundled(path) ?: throw e
     }
 
-    /** The small moving pictures stay on the phone, so a start downloads only those of new wallpapers. */
-    fun moving(id: String, version: String): ByteArray {
+    /** The small pictures, still (s) and moving (t), stay on the phone, so a start downloads only new ones. */
+    fun picture(kind: String, id: String, version: String): ByteArray {
         require(Regex("[0-9a-f]{16}").matches(version)) { "not found" }
         val folder = File(app.cacheDir, "pictures")
-        val kept = File(folder, "$id.$version")
+        val kept = File(folder, "$kind-$id.$version")
         if (kept.exists()) return kept.readBytes()
-        val bytes = fetch("t/$id.avif", 1 shl 20)
-        folder.listFiles { f -> f.nameWithoutExtension == id }.orEmpty().forEach { it.delete() }
+        val bytes = fetch("$kind/$id.avif", 1 shl 20)
+        folder.listFiles { f -> f.nameWithoutExtension == "$kind-$id" }.orEmpty().forEach { it.delete() }
         write(kept, bytes)
         return bytes
     }
@@ -130,9 +133,11 @@ class Library private constructor(private val app: Context) {
     @Volatile
     private var retryAt = 0L
 
-    private fun download(path: String, limit: Int): ByteArray {
+    private fun download(path: String, limit: Int) = get("${BuildConfig.GALLERY}/$path", limit)
+
+    fun get(url: String, limit: Int): ByteArray {
         if (SystemClock.elapsedRealtime() < retryAt) throw IOException("the gallery cannot be reached")
-        val connection = URL("${BuildConfig.GALLERY}/$path").openConnection() as HttpURLConnection
+        val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 3_000
         connection.readTimeout = 15_000
         // Android tries every address of the host in turn, each with its own timeout. This limits the sum.
@@ -146,7 +151,7 @@ class Library private constructor(private val app: Context) {
             } catch (e: ExecutionException) {
                 throw e.cause ?: e
             }
-            if (connection.responseCode != 200) throw IOException("$path: HTTP ${connection.responseCode}")
+            if (connection.responseCode != 200) throw IOException("$url: HTTP ${connection.responseCode}")
             return connection.inputStream.use { Package.read(it, limit) }
         } catch (e: SocketTimeoutException) {
             retryAt = SystemClock.elapsedRealtime() + 60_000
@@ -173,10 +178,13 @@ class Library private constructor(private val app: Context) {
         accept(bytes, signature, remember = false)
     }
 
-    private fun accept(bytes: ByteArray, text: ByteArray, remember: Boolean = true): ByteArray {
-        val signature = Base64.decode(text, Base64.DEFAULT)
+    fun verify(bytes: ByteArray, signature: ByteArray) {
         val key = app.assets.open("trusted.pub").use { Base64.decode(it.readBytes(), Base64.DEFAULT) }
-        check(Package.verify(key, bytes, signature)) { "the signature is not valid, refusing to use this data" }
+        check(Package.verify(key, bytes, Base64.decode(signature, Base64.DEFAULT))) { "the signature is not valid, refusing to use this data" }
+    }
+
+    private fun accept(bytes: ByteArray, text: ByteArray, remember: Boolean = true): ByteArray {
+        verify(bytes, text)
         val issued = JSONObject(String(bytes)).getLong("issued")
         val seen = config.optLong("issued")
         check(issued >= seen) { "the gallery sent an index older than one already seen, refusing it" }

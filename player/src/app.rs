@@ -6,7 +6,7 @@ use crate::{
     autostart,
     config::{self, Config, Saved},
     format::{self, Overrides, Wallpaper},
-    gallery, gpu, pack,
+    gallery, gpu, pack, update::{self, Found},
     screens::{Place, places},
 };
 use base64::Engine;
@@ -53,7 +53,8 @@ struct App {
     web: WebContext,
 }
 
-pub fn run() -> Result<(), String> {
+/// `again`: the window before this one is still closing, after an update.
+pub fn run(again: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         // The Linux webview is a GTK widget, and winit can host it on X11 only.
@@ -65,7 +66,7 @@ pub fn run() -> Result<(), String> {
     let mut builder = EventLoop::<String>::with_user_event();
     #[cfg(target_os = "linux")]
     winit::platform::x11::EventLoopBuilderExtX11::with_x11(&mut builder);
-    let Some(_lock) = config::lock("app") else {
+    let Some(_lock) = config::wait_lock("app", again) else {
         return config::signal("show"); // already open: bring that window forward
     };
     let _ = config::take_signal();
@@ -291,7 +292,7 @@ fn file(path: &str, query: Option<&str>) -> Result<(&'static str, Vec<u8>), Stri
     }
     let dir = config::library().join(id);
     match folder {
-        "t" if name.ends_with(".avif") => moving(path, id, query).map(|b| ("image/avif", b)),
+        "s" | "t" if name.ends_with(".avif") => picture(folder, id, query).map(|b| ("image/avif", b)),
         "t" if dir.exists() => {
             let cached = dir.join("poster.jpg");
             if let Ok(bytes) = fs::read(&cached) {
@@ -313,17 +314,18 @@ fn file(path: &str, query: Option<&str>) -> Result<(&'static str, Vec<u8>), Stri
     }
 }
 
-/// The small moving pictures stay on disk, so a start downloads only those of new wallpapers.
-fn moving(path: &str, id: &str, query: Option<&str>) -> Result<Vec<u8>, String> {
+/// The small pictures, still (s) and moving (t), stay on disk, so a start downloads only new ones.
+fn picture(kind: &str, id: &str, query: Option<&str>) -> Result<Vec<u8>, String> {
     let version = query.and_then(|q| q.strip_prefix("v=")).filter(|v| v.len() == 16 && v.bytes().all(|b| b.is_ascii_hexdigit()));
     let folder = config::dir().join("pictures");
-    let kept = folder.join(format!("{id}.{}", version.ok_or("not found")?));
+    let stem = format!("{kind}-{id}");
+    let kept = folder.join(format!("{stem}.{}", version.ok_or("not found")?));
     if let Ok(bytes) = fs::read(&kept) {
         return Ok(bytes);
     }
-    let bytes = gallery::fetch(path, 1 << 20)?;
+    let bytes = gallery::fetch(&format!("{kind}/{id}.avif"), 1 << 20)?;
     let _ = fs::create_dir_all(&folder);
-    for old in fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_stem().is_some_and(|s| s == id)) {
+    for old in fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_stem().is_some_and(|s| s == stem.as_str())) {
         let _ = fs::remove_file(old);
     }
     let _ = fs::write(kept, &bytes);
@@ -373,11 +375,11 @@ fn apply(id: &str, screen: Option<&str>) -> Result<(), String> {
 }
 
 /// Starts `amoled run` on its own, unless it is already there.
-fn start_player() -> Result<(), String> {
+pub fn start_player() -> Result<(), String> {
     if config::lock("player").is_none() {
         return Ok(());
     }
-    let mut command = Command::new(config::program()?);
+    let mut command = Command::new(config::program());
     command.arg("run").stdin(Stdio::null()).stdout(Stdio::null());
     let log = fs::File::create(config::dir().join("player.log")).map_err(|e| e.to_string())?;
     command.stderr(log);
@@ -403,6 +405,7 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
             let screens = screens().iter().map(|p| json!({"name": p.name, "rect": p.rect(), "size": p.size, "own": c.screens.get(&p.name).and_then(name)})).collect::<Vec<_>>();
             return Ok(json!({
                 "installed": installed(), "favorites": c.favorites, "saved": c.saved,
+                "auto_update": c.auto_update, "welcomed": c.welcomed, "version": update::VERSION,
                 "applied": c.wallpaper.as_ref().and_then(name), "enabled": c.enabled && c.has_any(), "span": c.span, "screens": screens, "autostart": autostart::is_on(),
             }));
         }
@@ -473,6 +476,23 @@ fn api(name: &str, input: &Value) -> Result<Value, String> {
             }
         }
         "autostart" => autostart::set(input["on"].as_bool() == Some(true))?,
+        "auto_update" => config::edit(|c| {
+            c.auto_update = input["on"].as_bool() == Some(true);
+            c.welcomed = true;
+        })?,
+        "update" => {
+            let (state, version) = match update::run()? {
+                Found::Current => ("current", update::VERSION.into()),
+                Found::Installed(v) => ("ready", v),
+                Found::Manual(v) => ("manual", v),
+            };
+            return Ok(json!({"state": state, "version": version}));
+        }
+        // The new program waits until this window is gone.
+        "restart" => {
+            crate::tray::open_app(true)?;
+            config::signal("quit")?;
+        }
         "remix" => {
             let from = input["from"].as_str().filter(|f| format::is_slug(f)).ok_or("bad id")?;
             needs_id()?;
@@ -574,10 +594,10 @@ mod tests {
         }
         // A picture is downloaded once per version, and the older one goes.
         fs::create_dir_all(config::dir().join("pictures")).unwrap();
-        fs::write(config::dir().join("pictures/visor.0000000000000000"), "old").unwrap();
+        fs::write(config::dir().join("pictures/t-visor.0000000000000000"), "old").unwrap();
         assert_eq!(answer("/t/visor.avif", Some("v=0123456789abcdef")).status(), 200);
         let kept: Vec<_> = fs::read_dir(config::dir().join("pictures")).unwrap().flatten().map(|e| e.file_name()).collect();
-        assert_eq!(kept, ["visor.0123456789abcdef"]);
+        assert_eq!(kept, ["t-visor.0123456789abcdef"]);
         assert_eq!(answer("/t/visor.avif", Some("v=../../../config")).status(), 400);
         assert_eq!(answer("/t/../../config.json", None).status(), 400);
         assert_eq!(answer("/api/state", Some("d=%7B%7D")).status(), 200);

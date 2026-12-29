@@ -2,7 +2,7 @@
 //! player notices the change: no sockets and no daemon protocol.
 use crate::format::Overrides;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::OnceLock, time::SystemTime};
 
 /// Slider positions the user left a wallpaper at.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -32,6 +32,10 @@ pub struct Config {
     pub saved: BTreeMap<String, Saved>,
     /// Another gallery: an https address or a local folder.
     pub gallery: Option<String>,
+    /// Look for a newer program at every start and install it.
+    pub auto_update: bool,
+    /// The first window has been answered. Nothing updates itself before that.
+    pub welcomed: bool,
 }
 
 impl Config {
@@ -55,6 +59,8 @@ impl Default for Config {
             favorites: Vec::new(),
             saved: BTreeMap::new(),
             gallery: None,
+            auto_update: true,
+            welcomed: false,
         }
     }
 }
@@ -62,23 +68,32 @@ impl Default for Config {
 #[cfg(windows)]
 pub const NO_CONSOLE: u32 = 0x0800_0000; // CREATE_NO_WINDOW
 
+/// This program's file, as it was at the start: an update moves the running one aside.
+pub fn own() -> &'static Path {
+    static OWN: OnceLock<PathBuf> = OnceLock::new();
+    OWN.get_or_init(|| std::env::current_exe().unwrap_or_default())
+}
+
+pub fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 /// A file or folder next to the program. A Mac app has no place there.
 pub fn beside(name: &str) -> Option<PathBuf> {
-    let program = std::env::current_exe().ok().filter(|_| !cfg!(target_os = "macos"))?;
-    Some(program.parent()?.join(name))
+    Some(own().parent().filter(|_| !cfg!(target_os = "macos"))?.join(name))
 }
 
 /// The program to start in the background. Windows has a second copy that opens no
 /// console. A Mac app has a helper inside: as the app itself, the player would take the
 /// place of the window in the Dock and in Spotlight.
-pub fn program() -> Result<PathBuf, String> {
-    let own = std::env::current_exe().map_err(|e| e.to_string())?;
+pub fn program() -> PathBuf {
+    let own = own();
     let quiet = if cfg!(target_os = "macos") {
         own.parent().map(|p| p.join("../Helpers/amoled-player.app/Contents/MacOS/amoled")).and_then(|p| p.canonicalize().ok())
     } else {
         beside("amoled-live.exe")
     };
-    Ok(quiet.filter(|p| p.is_file()).unwrap_or(own))
+    quiet.filter(|p| p.is_file()).unwrap_or(own.into())
 }
 
 /// Tells an open app window to "show" itself or to "quit".
@@ -118,6 +133,14 @@ pub fn lock(name: &str) -> Option<fs::File> {
     fs::create_dir_all(dir()).ok()?;
     let file = fs::File::create(dir().join(format!("{name}.lock"))).ok()?;
     file.try_lock().is_ok().then_some(file)
+}
+
+/// The same, but while another copy is on its way out it waits, five seconds at most.
+pub fn wait_lock(name: &str, patient: bool) -> Option<fs::File> {
+    (0..if patient { 50 } else { 1 }).find_map(|i| {
+        std::thread::sleep(std::time::Duration::from_millis(100 * i.min(1)));
+        lock(name)
+    })
 }
 
 pub fn path() -> PathBuf {

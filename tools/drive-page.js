@@ -15,7 +15,7 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   page.on('console', m => ['error', 'warning'].includes(m.type()) && log.push(m.text()));
   page.on('pageerror', e => log.push('PAGE ' + e.message));
   const index = JSON.parse(fs.readFileSync('dist/index.json'));
-  const store = { installed: [], favorites: [], saved: {}, applied: null, enabled: false, autostart: false, span: false, screens: [] }, calls = [];
+  const store = { installed: [], favorites: [], saved: {}, applied: null, enabled: false, autostart: false, auto_update: true, welcomed: false, version: '1.0.0', span: false, screens: [] }, calls = [];
   const own = (screen, id) => { store.screens.find(x => x.name === screen).own = id; };
   let delay = 0;
   await page.route('**/*', async r => {
@@ -25,6 +25,9 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
       if (name === 'state') return r.fulfill({ json: store });
       if (name === 'install') store.installed.push({ manifest: index.wallpapers.find(w => w.manifest.id === d.id).manifest, installed: 1 });
       if (name === 'apply') { store.enabled = true; store.screens.forEach(x => { x.on = true; }); if (d.screen) own(d.screen, d.id); else { store.applied = d.id; store.screens.forEach(x => { x.own = null; }); } }
+      if (name === 'auto_update') Object.assign(store, { auto_update: d.on, welcomed: true });
+      if (name === 'autostart') store.autostart = d.on;
+      if (name === 'update') return r.fulfill({ json: { state: 'ready', version: '1.1.0' } });
       if (name === 'follow') own(d.screen, null);
       if (name === 'backup') Object.assign(store.backup, { saved: true, fresh: true, home: true });
       if (name === 'putback') { store.enabled = false; store.screens.forEach(x => { x.on = false; }); }
@@ -68,6 +71,16 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   for (const d of drawn) if (typeof d[1] === 'string' || d[1] < 200 || d[2]) console.log('FAIL webgl', d.join(' '));
   check('all draw in WebGL', drawn.every(d => d[1] > 200 && !d[2]));
   const tile = id => page.locator(`.tile[data-id="${id}"]`);
+  check('the first window asks before anything updates itself', await page.locator('dialog .option').count() === 2 && !calls.length); await shot('welcome');
+  await page.locator('dialog .main').click(); await page.waitForTimeout(400);
+  check('its answers are kept', store.autostart && store.auto_update && store.welcomed);
+  check('a new version offers a restart', (await page.locator('#toast').textContent()).includes('1.1.0'));
+  await page.locator('#toast button').click(); await page.waitForTimeout(200);
+  check('and restarts', calls.at(-1)[0] === 'restart');
+  await page.locator('#settings').click(); await page.locator('dialog [name=updates]').uncheck(); await shot('settings');
+  await page.locator('dialog .main').click(); await page.waitForTimeout(300);
+  check('updates can be switched off', store.auto_update === false);
+  calls.length = 0;
   await tile('widow-walk').click(); await page.waitForTimeout(300);
   check('click on not installed does not apply', !calls.length);
   await page.locator('#panel .main').click(); await page.waitForTimeout(500);
@@ -162,7 +175,15 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   check('a new wallpaper is announced', await page.locator('#toast').isVisible() && await tile('perigee').locator('em').textContent() === 'Yeni');
   await reopen();
   check('and only once', !await page.locator('#toast').isVisible());
-  if (fs.existsSync('dist/t/perigee.avif')) check('the wall shows the small moving pictures', await tile('perigee').locator('img').evaluate(i => i.currentSrc.includes('.avif') && i.naturalWidth === 480));
+  if (fs.existsSync('dist/s/perigee.avif')) {
+    const shown = () => tile('perigee').locator('img').evaluate(i => new URL(i.currentSrc).pathname + ' ' + i.naturalWidth);
+    const packages = []; page.on('request', r => r.url().includes('/p/') && packages.push(r.url()));
+    check('the wall shows small still pictures', await shown() === '/s/perigee.avif 480');
+    await tile('perigee').hover(); await page.waitForTimeout(500);
+    check('the pointer makes one move, without the wallpaper itself', await shown() === '/t/perigee.avif 480' && !packages.length);
+    await page.mouse.move(700, 5); await page.waitForTimeout(300);
+    check('and it rests again', await shown() === '/s/perigee.avif 480');
+  }
 
   // --- phone
   await page.setViewportSize({ width: 390, height: 844 }); store.screens = [];

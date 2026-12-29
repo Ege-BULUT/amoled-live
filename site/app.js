@@ -39,13 +39,11 @@ async function refresh() {
     Object.assign(state, { saved: { ...s.saved, ...Object.fromEntries(tried) }, applied: s.applied, enabled: s.enabled, autostart: s.autostart });
     Object.assign(state, { screens: s.screens ?? [], span: !!s.span, backup: s.backup ?? null });
     if (!state.screens.some(x => x.name === state.target)) state.target = null;
-    // Android starts its own wallpapers, so it reports no such setting.
-    $('login').hidden = s.autostart === undefined;
+    Object.assign(state, { autoUpdate: s.auto_update, welcomed: s.welcomed, version: s.version });
   } else {
     state.favorites = new Set(JSON.parse(localStorage.favorites ?? '[]'));
   }
   $('power').querySelector('input').checked = state.enabled;
-  $('login').querySelector('input').checked = state.autostart;
 }
 
 const nobody = { day: 0, week: 0, month: 0, year: 0, all: 0 };
@@ -120,13 +118,16 @@ function results() {
   return filter(list, state.marks);
 }
 
-// The gallery makes a small moving picture of every wallpaper, about 25 KB. The version in
-// the address lets the apps keep it on disk: a start downloads only what is new.
+// The gallery makes two small pictures of every wallpaper: s/ stands still, t/ moves. The version
+// in the address lets the apps keep them on disk, so a start downloads only what is new.
+const touch = matchMedia('(hover: none)');
+const small = (w, folder) => `${folder}/${w.manifest.id}.avif?v=${w.sha256.slice(0, 16)}`;
+
+// Moving pictures cost memory, about 4 MB each. A mouse gets one at a time, a phone has few in view.
 function picture(w) {
-  const still = `t/${w.manifest.id}.jpg`;
-  const moving = !w.local && !calm.matches && `t/${w.manifest.id}.avif?v=${w.sha256.slice(0, 16)}`;
-  const img = h('img', { src: moving || still, alt: '', loading: 'lazy', decoding: 'async' });
-  if (moving) img.addEventListener('error', () => { img.src = still; }, { once: true });
+  const poster = `t/${w.manifest.id}.jpg`;
+  const img = h('img', { src: w.local ? poster : small(w, touch.matches && !calm.matches ? 't' : 's'), alt: '', loading: 'lazy', decoding: 'async' });
+  img.onerror = () => { if (!img.src.endsWith(poster)) img.src = poster; };
   return img;
 }
 
@@ -138,8 +139,7 @@ function tile(w) {
     type: 'button', className: `tile${owned ? ' owned' : ''}`, 'data-id': id, 'aria-current': String(state.selected === id),
     onclick: () => { select(id); if (owned) apply(id); },
     oncontextmenu: e => { e.preventDefault(); openMenu(id, e); },
-    // In the apps a look costs no download: only what is installed runs under the pointer.
-    onpointerenter: () => (owned || !state.app) && hover(id, screen), onpointerleave: () => hover(null),
+    onpointerenter: () => hover(id, screen), onpointerleave: () => hover(null),
   }, screen, h('b', {}, m.title, state.favorites.has(id) && h('i', { title: t('favorites') }, '★')),
   h('small', {}, w.local ? `${m.author}, ${t('local')}` : m.author)));
 }
@@ -224,12 +224,21 @@ const files = w => {
 };
 const settings = id => state.saved[id] ?? { params: {}, rows: null };
 
-let roaming, timer;
+let roaming, timer, settle;
 function hover(id, screen) {
   clearTimeout(timer);
   roaming?.stop();
   roaming?.canvas.remove();
+  settle?.();
+  settle = null;
   if (!id || calm.matches) return;
+  // In the apps a look downloads no package: only what is installed runs live.
+  if (state.app && !state.installed.has(id)) {
+    const img = screen.querySelector('img'), still = img.src;
+    settle = () => { img.src = still; };
+    img.src = small(find(id), 't');
+    return;
+  }
   timer = setTimeout(async () => {
     try {
       const w = find(id), data = await files(w);
@@ -519,6 +528,39 @@ function toast(text, action, run) {
   hide = setTimeout(() => { box.hidden = true; }, action ? 9000 : 5000);
 }
 
+// --- settings, also the first thing a new person sees
+
+function preferences(first = false) {
+  const dialog = $('dialog');
+  const option = (name, label, hint, on) => h('label', { className: 'option' },
+    h('input', { type: 'checkbox', role: 'switch', name, checked: on }), h('span', {}, t(label), h('small', {}, t(hint))));
+  dialog.replaceChildren(h('form', { method: 'dialog', onsubmit: e => {
+    if (e.submitter?.value === 'cancel') return;
+    const { login, updates } = e.target.elements, moved = login && login.checked !== state.autostart;
+    update(async () => {
+      if (moved) await api('autostart', { on: login.checked });
+      await api('auto_update', { on: updates.checked });
+      return true;
+    }).then(done => done && first && updates.checked && selfUpdate());
+  } }, h('h2', {}, t(first ? 'welcome' : 'settings')), first && h('p', {}, t(state.backup ? 'welcomePhone' : 'welcomeDesktop')),
+  // Android starts its own wallpapers, so it reports no such setting.
+  state.autostart !== undefined && option('login', 'login', 'loginHint', first || state.autostart),
+  option('updates', 'updates', state.backup ? 'updatesPhone' : 'updatesHint', state.autoUpdate),
+  !first && h('p', { className: 'soft' }, t('version', state.version), ' ', h('button', { type: 'button', className: 'link soft', onclick: () => selfUpdate(true) }, t('checkNow'))),
+  h('div', { className: 'actions' }, h('button', { className: 'main' }, t(first ? 'start' : 'save')), !first && h('button', { value: 'cancel' }, t('cancel')))));
+  dialog.showModal();
+}
+
+// Looks for a newer program. Unasked, it speaks up only when there is one.
+async function selfUpdate(asked = false) {
+  if (asked) toast(t('checking'));
+  let found;
+  try { found = await api('update'); } catch (e) { return asked ? toast(t('failed', e.message)) : console.warn(e); }
+  if (found.state === 'ready') toast(t(state.backup ? 'updateReadyPhone' : 'updateReady', found.version), t(state.backup ? 'installNow' : 'restart'), () => attempt(() => api('restart')));
+  else if (found.state === 'manual') toast(t('updateManual', found.version), t('download'), () => open('https://github.com/Ege-BULUT/amoled-live/releases/latest'));
+  else if (asked) toast(t('upToDate', found.version));
+}
+
 // --- context menu
 
 let opener;
@@ -565,8 +607,8 @@ $('query').ariaLabel = t('search');
 $('show-filters').textContent = t('filters');
 $('show-filters').onclick = () => $('filters').classList.toggle('open');
 $('power').querySelector('span').textContent = t('power');
-$('login').querySelector('span').textContent = t('login');
-$('login').querySelector('input').onchange = e => update(() => api('autostart', { on: e.target.checked }));
+$('settings').textContent = t('settings');
+$('settings').onclick = () => preferences();
 $('power').querySelector('input').onchange = e => power(e.target.checked);
 const options = (box, label, names, value, pick) => {
   box.ariaLabel = label;
@@ -604,6 +646,9 @@ $('make').textContent = t('make');
 $('make').onclick = makeFromPicture;
 // What is on this computer shows at once, however slow the network is.
 await attempt(refresh);
+$('settings').hidden = !state.app;
+if (state.app && state.welcomed === false) preferences(true);
+else if (state.app && state.autoUpdate) selfUpdate();
 if (state.installed.size) state.tab = 'installed';
 render();
 const narrow = matchMedia('(max-width: 760px)'); // there the panel covers the wall
