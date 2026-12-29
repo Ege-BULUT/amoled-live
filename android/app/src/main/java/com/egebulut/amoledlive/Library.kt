@@ -12,6 +12,11 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlin.concurrent.thread
 
 /**
  * Everything on this phone: installed packages, favorites, slider positions and what is
@@ -87,9 +92,19 @@ class Library private constructor(private val app: Context) {
     private fun download(path: String, limit: Int): ByteArray {
         if (SystemClock.elapsedRealtime() < retryAt) throw IOException("the gallery cannot be reached")
         val connection = URL("${BuildConfig.GALLERY}/$path").openConnection() as HttpURLConnection
-        connection.connectTimeout = 5_000
+        connection.connectTimeout = 3_000
         connection.readTimeout = 15_000
+        // Android tries every address of the host in turn, each with its own timeout. This limits the sum.
+        val connect = FutureTask<Unit> { connection.connect() }
+        thread(isDaemon = true) { connect.run() }
         try {
+            try {
+                connect.get(8, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+                throw SocketTimeoutException("the gallery cannot be reached")
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            }
             if (connection.responseCode != 200) throw IOException("$path: HTTP ${connection.responseCode}")
             return connection.inputStream.use { Package.read(it, limit) }
         } catch (e: SocketTimeoutException) {
