@@ -15,12 +15,13 @@
     "ww1",
     "war",
     "trench",
-    "interactive"
+    "interactive",
+    "wide"
   ],
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 96,
-  "glow": 0.5,
+  "glow": 0.7,
   "fps": 30,
   "params": [
     {

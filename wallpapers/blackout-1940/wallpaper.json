@@ -16,7 +16,8 @@
     "war",
     "searchlight",
     "city",
-    "interactive"
+    "interactive",
+    "wide"
   ],
   "license": "CC-BY-4.0",
   "draws": "cells",

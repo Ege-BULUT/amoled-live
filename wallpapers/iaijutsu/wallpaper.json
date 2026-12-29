@@ -3,7 +3,7 @@
   "id": "iaijutsu",
   "title": "Iaijutsu",
   "author": "Ege-BULUT",
-  "description": "He is always standing there. You see him only in what the blade throws back: a sliver at rest, all of him for one cut. Click to choose where it goes.",
+  "description": "He is always standing there. A thin moon finds his edges, the resting blade a little more, and one cut shows all of him. Click to choose where it goes.",
   "categories": [
     "ascii-art"
   ],
@@ -17,7 +17,7 @@
     "armour",
     "interactive"
   ],
-  "poster": 11.2,
+  "poster": 11.4,
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 104,

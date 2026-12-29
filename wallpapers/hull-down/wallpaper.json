@@ -3,7 +3,7 @@
   "id": "hull-down",
   "title": "Hull Down",
   "author": "Ege-BULUT",
-  "description": "A tank dug in behind a ridge, lit by something burning just out of frame. The gun follows your pointer at its own pace. Click and it fires when it bears.",
+  "description": "A tank dug in behind a ridge, lit by a wreck burning at the edge of the picture and by a cold moon behind. The gun follows your pointer at its own pace. Click and it fires when it bears.",
   "categories": [
     "ascii-art"
   ],
@@ -14,7 +14,8 @@
     "tanks",
     "ww2",
     "war",
-    "interactive"
+    "interactive",
+    "wide"
   ],
   "license": "CC-BY-4.0",
   "draws": "cells",

@@ -13,7 +13,9 @@ vec4 state(int x, int y) {
     if (u_click_age < u_dt) return vec4(u_click.x, max(u_click.y, 0.3), 0.0, 1.0);
     if (age > p_burn + 2.5) {
         float n = floor(u_time);
-        return vec4(min(view().x, 1.7) * (1.25 * hash1(n + 4.0) - 0.75), 0.72 + 0.12 * hash1(n), 0.0, 1.0);
+        // Three screens in a row: over time every part of the line gets its light.
+        float reach = view().x > 3.0 ? 3.6 : min(view().x, 1.7);
+        return vec4(reach * (1.25 * hash1(n + 4.0) - 0.75), 0.72 + 0.12 * hash1(n), 0.0, 1.0);
     }
     return vec4(0.0);
 }

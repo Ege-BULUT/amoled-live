@@ -1,11 +1,13 @@
 // Beams and bombers, shared by the crews (state.glsl) and the picture.
-const int BEAMS = 5;
+const int BEAMS = 9;
 const int YOURS = 2;
 const int PLANES = 10;
 
+// The last four crews only turn out for three screens in a row.
+int beams() { return view().x > 3.0 ? BEAMS : 5; }
 vec2 lamp(int i) {
-    float x = i == 0 ? -1.42 : i == 1 ? -0.72 : i == 2 ? 0.1 : i == 3 ? 0.83 : 1.46;
-    return vec2(x * min(view().x, 1.75) / 1.75, -0.6);
+    float x = i == 0 ? -1.42 : i == 1 ? -0.72 : i == 2 ? 0.1 : i == 3 ? 0.83 : i == 4 ? 1.46 : i == 5 ? -1.06 : i == 6 ? -0.32 : i == 7 ? 0.47 : 1.14;
+    return vec2(x * view().x / 1.75, -0.6);
 }
 // Loose vees crossing left to right, forever.
 vec2 plane(int i) {

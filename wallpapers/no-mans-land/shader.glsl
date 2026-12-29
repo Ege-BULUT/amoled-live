@@ -34,6 +34,7 @@ vec3 post(float row, float k) {
     return vec3((k + 0.35 * (r - 0.5) + row * 0.37) * gap, POST * (0.82 + 0.3 * hash2(vec2(k, row + 5.0))), z + 0.3 * (r - 0.5));
 }
 float lean(float row, float k) { return 0.16 * (hash2(vec2(k, row + 11.0)) - 0.5); }
+float parapet(float x) { return -0.8 + 0.035 * sin(x * 3.1 + 0.6) + 0.02 * sin(x * 11.0); }
 
 vec4 cell(vec2 uv) {
     vec2 cs = cell_size();
@@ -68,11 +69,14 @@ vec4 cell(vec2 uv) {
     if (power > 0.02) {
         vec2 d = h - floor(star.xy / cs);
         float r = length(vec2(d.x * 0.5, d.y));
-        if (r < 0.6) return vec4(p_star * power, 64.0);
-        if (r < 1.7) return vec4(p_star * power * 0.85, 42.0);
+        // Big enough a ball to light up what is around it, with a ragged edge.
+        float edge = r + 0.9 * noise(d * 0.7 + floor(u_time * 9.0) * 3.0);
+        if (edge < 2.1) return vec4(mix(p_star, vec3(1.0), 0.7) * power, 64.0);
+        if (edge < 3.1) return vec4(p_star * power * 0.95, 37.0);
+        if (edge < 3.9) return vec4(p_star * power * 0.7, 42.0);
         // It spits: short-lived sparks around the burning head.
         float spit = hash2(d + floor(u_time * 9.0) * 3.0);
-        if (r < 4.5 && spit > 0.55 + r * 0.095) return vec4(p_star * power * (0.75 - r * 0.12), spit > 0.93 ? 43.0 : 39.0);
+        if (r < 6.5 && spit > 0.62 + r * 0.055) return vec4(p_star * power * (0.8 - r * 0.1), spit > 0.93 ? 43.0 : 39.0);
         vec2 hang = vec2(star.x - (star.x - top.x) * 0.02, star.y + 0.17);
         vec2 c = uv - hang;
         float dome = length(c / vec2(0.105, 0.075));
@@ -88,19 +92,29 @@ vec4 cell(vec2 uv) {
     }
 
     // Trench in the foreground: sandbags, and two men keeping their heads down.
-    float lip = -0.8 + 0.035 * sin(uv.x * 3.1 + 0.6) + 0.02 * sin(uv.x * 11.0);
+    float lip = parapet(uv.x);
     float row = floor((lip - uv.y) / cs.y);
-    vec2 face = vec2(0.0);
+    // On three screens in a row there are more of them, further along.
+    float gap = view().x > 3.0 ? 3.1 : 100.0;
     for (int i = 0; i < 2; i++) {
-        vec2 man = vec2(i == 0 ? -0.46 * wide : 0.33 * wide, lip - 0.004 + 0.014 * sin(u_time * 0.4 + float(i) * 2.0));
-        vec2 c = uv - man;
-        float bowl = length(c / vec2(0.075, 0.07));
-        bool brim = abs(c.x) < 0.112 && c.y > 0.0 && c.y < cs.y;
+        vec2 c = vec2(mod(uv.x + (i == 0 ? 0.46 : -0.33) * wide + gap * 0.5, gap) - gap * 0.5, 0.0);
+        c.y = uv.y - parapet(uv.x - c.x) - 0.012 - 0.014 * sin(u_time * 0.4 + float(i) * 2.0);
+        vec2 to = star.xy - uv + c;
+        float near = power * min(1.6 / (0.9 + 1.1 * abs(to.x)), 1.0);
+        to = normalize(to);
+        // Rifle and bayonet, leaning on the parapet.
+        vec2 butt = vec2(0.17, -0.05);
+        vec2 tip = vec2(0.235, 0.2);
+        if (on_line(c, butt, tip)) return vec4(p_star * near * (c.y > 0.1 ? 0.85 : 0.35), c.y > 0.1 ? 47.0 : 73.0);
+        // Helmet: seen from behind, so only the edge towards the star is lit.
+        float bowl = length(c / vec2(0.092, 0.085));
+        bool brim = abs(c.x) < 0.135 && c.y > 0.0 && c.y < cs.y;
         if (brim || (c.y > 0.0 && bowl < 1.0)) {
-            vec2 to = normalize(star.xy - man);
-            float rim = brim ? 0.55 : pow(max(dot(normalize(c + 0.001), to), 0.0), 1.5) * smoothstep(0.35, 1.0, bowl);
-            return vec4(p_star * (rim * power * 0.95 + 0.012), brim ? 61.0 : rim > 0.5 ? 37.0 : rim > 0.12 ? 58.0 : 32.0);
+            float rim = brim ? 0.35 + 0.4 * smoothstep(-0.13, 0.13, c.x * sign(to.x)) : smoothstep(0.3, 1.0, bowl) * max(dot(c / vec2(0.092, 0.085), to), 0.0);
+            return vec4(p_star * near * (rim * 0.95 + 0.05), brim ? 61.0 : rim > 0.55 ? 37.0 : rim > 0.25 ? 111.0 : rim > 0.08 ? 58.0 : 32.0);
         }
+        // Neck and shoulders cut a hole in the lit ground.
+        if (c.y <= 0.0 && uv.y > lip && abs(c.x) < 0.07) return vec4(0.0, 0.0, 0.0, 32.0);
     }
     if (uv.y < lip) {
         float shift = mod(row, 2.0) * 4.0;
@@ -163,7 +177,7 @@ vec4 cell(vec2 uv) {
         float off = fract(x) - mid;
         if (hash1(id) > 0.35 && uv.y - HORIZON < tall) {
             float side = sign(star.x - uv.x);
-            float glow = power * 0.5 / (0.35 + 2.5 * abs(uv.x - star.x));
+            float glow = power * 0.8 / (0.6 + 2.0 * abs(uv.x - star.x));
             if (abs(off) < girth) return vec4(p_star * glow * (off * side > 0.0 ? 0.9 : 0.3), uv.y - HORIZON > tall - cs.y ? 39.0 : 73.0);
             float limb = (uv.y - HORIZON - tall * 0.62) - abs(off) * 0.12;
             if (hash1(id + 1.0) > 0.5 && abs(limb) < cs.y * 0.5 && abs(off) < 0.26 && off * (hash1(id + 2.0) - 0.5) > 0.0) return vec4(p_star * glow * 0.5, off > 0.0 ? 47.0 : 92.0);
@@ -207,11 +221,12 @@ vec4 cell(vec2 uv) {
             shade = min(shade, smoothstep(0.018, 0.04 + 0.006 * z, d));
         }
     }
+    // Only slopes that face the star are bright. Flat mud stays dim and thin, so that wire,
+    // posts and their shadows read first.
     float slope = max(dot(nrm, l), 0.0);
-    lit *= (0.03 + 1.35 * slope * slope) * (0.06 + 0.94 * shade);
-    lit = lit * 1.25 / (0.75 + lit * 0.75);
+    lit = lit / (0.55 + lit) * (0.16 + 0.95 * smoothstep(0.3, 0.92, slope)) * (0.03 + 0.97 * shade);
     float grit = hash2(h * vec2(1.0, 1.7));
-    float level = lit * (0.75 + 0.5 * grit);
-    float code = level < 0.05 ? 32.0 : level < 0.13 ? (grit > 0.5 ? 46.0 : 32.0) : level < 0.26 ? (grit > 0.6 ? 44.0 : 46.0) : level < 0.42 ? 58.0 : level < 0.62 ? 59.0 : grit > 0.5 ? 37.0 : 105.0;
-    return vec4(p_star * vec3(0.95, 0.9, 0.78) * min(lit * 1.15 + 0.05, 1.0), code);
+    float level = lit * (0.88 + 0.24 * grit);
+    float code = level < 0.1 ? 32.0 : level < 0.18 ? (grit > 0.5 ? 46.0 : 32.0) : level < 0.28 ? 46.0 : level < 0.4 ? (grit > 0.6 ? 44.0 : 58.0) : level < 0.55 ? 58.0 : level < 0.7 ? 59.0 : level < 0.85 ? 105.0 : 37.0;
+    return vec4(p_star * vec3(0.95, 0.9, 0.78) * min(0.05 + level * level * 1.05, 0.85), code);
 }

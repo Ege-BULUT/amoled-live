@@ -16,17 +16,24 @@ vec4 state(int x, int y) {
         float a = hash1(i) * 6.2831853;
         vec4 m = mem(x, 1);
         if (!born) m = vec4(at + vec2(cos(a), sin(a)) * (0.3 + 0.4 * hash1(i + 3.0)), vec2(-sin(a), cos(a)) * 0.4);
-        vec2 to = at - m.xy;
+        // On three screens in a row they use the width.
+        vec2 to = (at - m.xy) / vec2(clamp(view().x / 1.8, 1.0, 2.4), 1.0);
         float d = max(length(to), 0.001);
         to /= d;
         // Keep the light on one side: that is all a moth ever wanted, and why it circles.
         float side = hash1(i + 5.0) > 0.5 ? 1.0 : -1.0;
-        float ring = 0.24 + 0.48 * hash1(i + 7.0) + 0.12 * sin(u_time * (0.3 + 0.5 * hash1(i + 9.0)) + i);
+        float ring = 0.3 + 0.55 * hash1(i + 7.0) + 0.12 * sin(u_time * (0.3 + 0.5 * hash1(i + 9.0)) + i);
         // Now and then one gives in and flies straight at the bulb.
-        if (sin(u_time * 0.53 + i * 2.4) > 0.86) ring = 0.07;
+        if (sin(u_time * 0.53 + i * 2.4) > 0.975) ring = 0.07;
         vec2 push = to * (d - ring) * 5.0 + vec2(-to.y, to.x) * side * 1.35;
         push += (vec2(noise(vec2(u_time * 2.6, i * 9.0)), noise(vec2(i * 9.0, u_time * 2.6 + 40.0))) - 0.5) * 5.5;
         push -= to * 1.1 * exp(-d * 24.0) * 14.0;
+        // Room for each other's wings.
+        for (int k = 0; k < MOTHS; k++) {
+            vec2 gap = m.xy - mem(k, 1).xy;
+            float near = length(gap);
+            if (k != x && near > 0.0) push += gap / near * 9.0 * smoothstep(1.1 * (span(x) + span(k)), 0.0, near);
+        }
         vec2 mv = m.zw + (push * p_frenzy - m.zw * 2.1) * dt;
         float speed = length(mv);
         mv *= min(1.0, 1.15 * p_frenzy / max(speed, 0.001));
