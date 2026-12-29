@@ -73,5 +73,12 @@ MSYS2_ARG_CONV_EXCL='*' "$saver" /s >> "$log" 2>&1 & pid=$!
 sleep 4; alive "screen saver"
 kill "$pid"; wait "$pid" 2>/dev/null
 echo "ok   screen saver"
+if command -v reg > /dev/null; then # Windows: switched on it is the one, switched off the old choice is back
+  chosen() { reg query 'HKCU\Control Panel\Desktop' | grep -iE 'scrnsave|screensave'; }
+  before=$(chosen)
+  "$amoled" lockscreen on >> "$log" 2>&1 && chosen | grep -q 'amoled-live\.scr' || fail "switching the lock screen on"
+  "$amoled" lockscreen off >> "$log" 2>&1 && [ "$(chosen)" = "$before" ] || fail "switching the lock screen off"
+  echo "ok   lock screen on and off"
+fi
 [ -s "$log" ] && cat "$log"
 rm -rf "$AMOLED_HOME" || true # on Windows the webview may still hold its files

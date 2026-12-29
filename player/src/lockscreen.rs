@@ -24,6 +24,7 @@ pub use none::*;
 mod mac {
     use super::*;
     use crate::{format, pack, player};
+    use plist::Value;
     use std::{fs, path::Path, process::Command};
 
     fn home(path: &str) -> PathBuf {
@@ -74,15 +75,82 @@ mod mac {
             // macOS lets only the person choose a screen saver.
             return tool("/usr/bin/open", &[Path::new("x-apple.systempreferences:com.apple.ScreenSaver-Settings.extension")]);
         }
+        if backup.is_file() {
+            give_back(&backup).map_err(|e| format!("cannot bring the old choice back: {e}"))?;
+            fs::remove_file(&backup).map_err(|e| e.to_string())?;
+        }
         if is_on() {
             fs::remove_dir_all(installed()).map_err(|e| e.to_string())?;
         }
-        if backup.is_file() {
-            fs::rename(&backup, choice()).map_err(|e| e.to_string())?;
-            // It reads the file only when it starts, and macOS starts it again at once.
-            tool("/usr/bin/killall", &[Path::new("WallpaperAgent")])?;
-        }
         Ok(())
+    }
+
+    fn give_back(backup: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let (before, mut now) = (Value::from_file(backup)?, Value::from_file(choice())?);
+        if !ours(&now) {
+            return Ok(()); // never chosen, or the person has chosen another one since
+        }
+        let part = |name| before.as_dictionary().and_then(|d| d.get(name));
+        without_ours(&mut now, Some(&before), part("AllSpacesAndDisplays").or(part("SystemDefault")));
+        let new = choice().with_extension("new");
+        if now == before {
+            fs::copy(backup, &new)?;
+        } else {
+            now.to_file_binary(&new)?;
+        }
+        fs::rename(new, choice())?;
+        // It reads the file only when it starts, and macOS starts it again at once.
+        Ok(tool("/usr/bin/killall", &[Path::new("WallpaperAgent")])?)
+    }
+
+    fn ours(v: &Value) -> bool {
+        const NAME: &[u8] = b"amoled-live.saver";
+        match v {
+            Value::Dictionary(d) => d.values().any(ours),
+            Value::Array(a) => a.iter().any(ours),
+            Value::Data(d) => d.windows(NAME.len()).any(|w| w == NAME),
+            _ => false,
+        }
+    }
+
+    /// Puts what was there `before` in the place of our screen saver. A desktop picture that the
+    /// person chose since then stays. `main` helps for a screen that was not there before.
+    fn without_ours(now: &mut Value, before: Option<&Value>, main: Option<&Value>) {
+        // Linked: one choice for the desktop and the screen saver.
+        fn part<'a>(entry: Option<&'a Value>, name: &str) -> Option<&'a Value> {
+            let entry = entry?.as_dictionary()?;
+            entry.get(name).or(entry.get("Linked"))
+        }
+        let picture = |entry| part(entry, "Desktop").and_then(|d| d.as_dictionary()?.get("Content"));
+        if part(Some(now), "Idle").is_some_and(ours) {
+            if let Some(old) = before.filter(|_| picture(before) == picture(Some(now))) {
+                *now = old.clone();
+            } else if let Some(idle) = part(before, "Idle").or(part(main, "Idle")).or(part(Some(now), "Desktop")).cloned() {
+                now.as_dictionary_mut().unwrap().insert("Idle".into(), idle);
+            }
+        } else if let Some(entries) = now.as_dictionary_mut() {
+            for (key, entry) in entries.iter_mut() {
+                without_ours(entry, before.and_then(|b| b.as_dictionary()?.get(key)), main);
+            }
+        }
+    }
+
+    #[test]
+    fn only_our_choice_is_taken_back() {
+        let dict = |parts: &[(&str, Value)]| Value::Dictionary(parts.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
+        let choice = |what: &str| dict(&[("Content", Value::Data(what.into())), ("LastUse", (what.len() as u64).into())]);
+        let single = |d: &str, i: &str| dict(&[("Type", "individual".into()), ("Desktop", choice(d)), ("Idle", choice(i))]);
+        let linked = dict(&[("Type", "linked".into()), ("Linked", choice("black"))]);
+        let saver = "file:///Library/Screen%20Savers/amoled-live.saver";
+        let off = |now: Value, before: &Value| {
+            let mut all = dict(&[("All", now)]);
+            without_ours(&mut all, Some(&dict(&[("All", before.clone())])), Some(before));
+            all.as_dictionary().unwrap()["All"].clone()
+        };
+        assert!(off(single("black", saver), &linked) == linked);
+        assert!(off(single("black", saver), &single("black", "clock")) == single("black", "clock"));
+        assert!(off(single("beach", saver), &linked) == single("beach", "black"), "the new desktop picture stays");
+        assert!(off(single("beach", "flowers"), &linked) == single("beach", "flowers"), "another screen saver stays");
     }
 
     /// Gives the screen saver the wallpaper of the moment. Cheap when nothing changed.
@@ -117,7 +185,7 @@ mod mac {
 mod windows {
     use super::*;
     use std::{collections::BTreeMap, fs, os::windows::process::CommandExt, process::Command};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETSCREENSAVEACTIVE, SPIF_SENDCHANGE, SystemParametersInfoW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETSCREENSAVEACTIVE, SPI_SETSCREENSAVESECURE, SPI_SETSCREENSAVETIMEOUT, SPIF_SENDCHANGE, SystemParametersInfoW};
 
     const KEY: &str = r"HKCU\Control Panel\Desktop";
 
@@ -164,8 +232,16 @@ mod windows {
             before.iter().try_for_each(|(name, value)| put(name, value.as_deref()))?;
             let _ = fs::remove_file(backup);
         }
-        // Windows keeps these in memory and reads them again on this message.
-        unsafe { SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, 1, std::ptr::null_mut(), SPIF_SENDCHANGE) };
+        // Windows reads these when someone signs in. This tells the running session too.
+        for (what, name) in [
+            (SPI_SETSCREENSAVETIMEOUT, "ScreenSaveTimeOut"),
+            (SPI_SETSCREENSAVESECURE, "ScreenSaverIsSecure"),
+            (SPI_SETSCREENSAVEACTIVE, "ScreenSaveActive"),
+        ] {
+            if let Some(value) = get(name).and_then(|v| v.parse().ok()) {
+                unsafe { SystemParametersInfoW(what, value, std::ptr::null_mut(), SPIF_SENDCHANGE) };
+            }
+        }
         Ok(())
     }
 

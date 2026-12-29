@@ -104,7 +104,10 @@ cargo build --release
 2. The panel on the right holds the colours and sliders of the chosen wallpaper. Right click a wallpaper for
    favourites and delete.
 3. The small map above the gallery shows your monitors. Pick one to give it a wallpaper of its own.
-4. Closing the window leaves the wallpaper running. The helmet in the menu bar (the tray on Windows and Linux) opens
+4. **Settings** can put a wallpaper on the lock screen too. macOS plays it as a screen saver behind the password
+   field, and you choose it once in System Settings. Windows plays it as a screen saver and asks for your password
+   after it. Switching it off brings your old choice back. Linux has no common way for this.
+5. Closing the window leaves the wallpaper running. The helmet in the menu bar (the tray on Windows and Linux) opens
    the app again, pauses the wallpaper, or exits and gives you your old desktop back.
 
 Every start looks for new wallpapers. That downloads the list and a small picture of each new one, a few KB. A moving
