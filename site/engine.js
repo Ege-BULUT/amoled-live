@@ -135,8 +135,11 @@ export class Engine {
     const cols = Math.ceil(w / width), rows = Math.ceil(h / height);
     this.data.set([(w - cols * width) / 2, (h - rows * height) / 2, width, height], 12);
     if (this.grid?.w !== cols || this.grid?.h !== rows) {
+      const { gl } = this, make = w => this.target(w, rows, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
       this.drop(this.grid);
-      this.grid = this.target(cols, rows, this.gl.RGBA8, this.gl.RGBA, this.gl.UNSIGNED_BYTE);
+      this.drop(this.glow);
+      this.grid = make(cols);
+      this.glow = this.files['gles/glow'] ? make(Math.ceil(cols / 2)) : null;
     }
   }
 
@@ -161,18 +164,19 @@ export class Engine {
     const memory = this.memory ? this.memory[this.current].texture : null;
     if (this.rows) {
       this.pass(this.manifest.draws === 'cells' ? 'cells' : 'convert', this.grid, memory, this.art);
-      this.pass('glyph', null, this.grid.texture, this.font);
+      if (this.glow) this.pass('glow', this.glow, null, this.font, this.grid.texture);
+      this.pass('glyph', null, this.grid.texture, this.font, this.glow?.texture);
     } else {
       this.pass('pixels', null, memory, this.art);
     }
   }
 
-  pass(name, target, a, b) {
+  pass(name, target, a, b, c = this.picture) {
     const { gl } = this, program = this.programs[name] ??= this.program(name);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target?.frame ?? null);
     gl.viewport(0, 0, target?.w ?? this.canvas.width, target?.h ?? this.canvas.height);
     gl.useProgram(program);
-    [a, b, null, this.picture].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    [a, b, null, c].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -192,7 +196,7 @@ export class Engine {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(`${name}: ${gl.getShaderInfoLog(fragment) || gl.getProgramInfoLog(program)}`);
     }
-    gl.uniformBlockBinding(program, 0, 0);
+    if (gl.getProgramParameter(program, gl.ACTIVE_UNIFORM_BLOCKS)) gl.uniformBlockBinding(program, 0, 0);
     gl.useProgram(program);
     for (const [binding, unit] of [[1, 0], [2, 1], [4, 3]]) {
       const at = gl.getUniformLocation(program, `_group_0_binding_${binding}_fs`);
@@ -211,8 +215,8 @@ export class Engine {
     }
     return t;
   }
-  target(w, h, internal, format, type) {
-    const { gl } = this, texture = this.texture(w, h, gl.NEAREST, internal, format, type, null), frame = gl.createFramebuffer();
+  target(w, h, internal, format, type, filter = this.gl.NEAREST) {
+    const { gl } = this, texture = this.texture(w, h, filter, internal, format, type, null), frame = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     gl.clearColor(0, 0, 0, 0);
@@ -269,7 +273,8 @@ export class Engine {
     [this.font, this.art, this.picture].forEach(t => t && gl.deleteTexture(t));
     (this.memory || []).forEach(m => this.drop(m));
     this.drop(this.grid);
+    this.drop(this.glow);
     if (this.uniforms) gl.deleteBuffer(this.uniforms);
-    this.grid = this.memory = null;
+    this.grid = this.glow = this.memory = null;
   }
 }

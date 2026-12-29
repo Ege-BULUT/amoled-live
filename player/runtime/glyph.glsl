@@ -17,5 +17,13 @@ void main() {
         float weight = 0.5 + 0.35 * smoothstep(26.0, 10.0, G[3].w);
         rgb = c.rgb * mix(G[4].y, 1.0, clamp(px + weight, 0.0, 1.0)) * al_fade();
     }
+    if (al_glow > 0.0) {
+        vec2 cells = vec2(textureSize(sampler2D(al_a, al_s), 0));
+        vec3 light = textureLod(sampler2D(al_c, al_s), at / vec2(ceil(cells.x / 2.0) * 2.0, cells.y), 0.0).rgb;
+        // The fixed noise hides the steps of a dark gradient. What is left of the light
+        // far out is cut to true black, so those pixels stay off.
+        float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        rgb += max(light * light * al_glow * al_fade() - (1.5 + grain) / 255.0, vec3(0.0));
+    }
     al_out = vec4(rgb, 1.0);
 }

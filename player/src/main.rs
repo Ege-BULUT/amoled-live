@@ -387,6 +387,7 @@ fn local_offset() -> i64 {
 fn check(dir: &std::path::Path) -> Result<(), String> {
     let w = Wallpaper::load(dir)?;
     let mut passes = vec![w.main_pass(w.manifest.rows), format::Pass::Glyph];
+    passes.extend((w.manifest.glow > 0.0).then_some(format::Pass::Glow));
     passes.extend(w.state.as_ref().map(|_| format::Pass::State));
     for pass in passes {
         w.to_gles(pass)?;
@@ -396,16 +397,17 @@ fn check(dir: &std::path::Path) -> Result<(), String> {
     let dt = 1.0 / w.manifest.fps as f32;
     let mut input = gpu::Input { dt, pointer: [9.0; 2], click_age: 1e6, ..Default::default() };
     let warm = (6.0 / dt) as u32;
-    let start = std::time::Instant::now();
+    // The fastest batch: the slower ones measure what else this computer is doing.
+    let (mut ms, mut start) = (f32::MAX, std::time::Instant::now());
     for i in 0..warm {
         input.time = i as f32 * dt;
         screen.draw(&mut scene, &input, true);
         if i % 8 == 7 {
             screen.wait();
+            ms = ms.min(start.elapsed().as_secs_f32() * 1000.0 / 8.0);
+            start = std::time::Instant::now();
         }
     }
-    screen.wait();
-    let ms = start.elapsed().as_secs_f32() * 1000.0 / warm as f32;
     let image = screen.read()?;
     let off = image.pixels().filter(|p| p.0[..3] == [0, 0, 0]).count() as f32 / image.pixels().len() as f32;
     println!("ok  {}  {ms:.2} ms/frame at 1080p  {:.0}% of pixels off", w.manifest.id, off * 100.0);

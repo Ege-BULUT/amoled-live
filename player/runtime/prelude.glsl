@@ -9,7 +9,7 @@ layout(set = 0, binding = 0) uniform Host {
 layout(set = 0, binding = 1) uniform texture2D al_a; // author passes: memory. glyph pass: grid
 layout(set = 0, binding = 2) uniform texture2D al_b; // author passes: art.txt. glyph pass: font
 layout(set = 0, binding = 3) uniform sampler al_s;
-layout(set = 0, binding = 4) uniform texture2D al_c; // author passes: media frame or stacked layers
+layout(set = 0, binding = 4) uniform texture2D al_c; // author passes: media frame or stacked layers. glyph pass: glow. glow pass: grid
 layout(location = 0) out vec4 al_out;
 #define u_resolution (G[0].xy)
 #define u_time (G[0].z)

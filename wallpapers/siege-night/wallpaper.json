@@ -21,6 +21,7 @@
   "license": "CC-BY-4.0",
   "draws": "cells",
   "rows": 108,
+  "glow": 0.9,
   "fps": 30,
   "params": [
     {

@@ -35,6 +35,9 @@ fn with_compiled(files: &Files) -> Result<Files, String> {
     let mut out = files.clone();
     let mut add = |name: &str, pass| w.to_gles(pass).map(|code| out.insert(format!("gles/{name}"), code.into()));
     add("glyph", Pass::Glyph)?;
+    if w.manifest.glow > 0.0 {
+        add("glow", Pass::Glow)?;
+    }
     match w.manifest.draws {
         crate::format::Draws::Cells => add("cells", Pass::Cells)?,
         crate::format::Draws::Pixels => {

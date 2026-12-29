@@ -48,6 +48,7 @@ Two choices help on this kind of screen:
 - `scale` is the render size for pixel wallpapers. Soft images look the same at 0.5 and cost a quarter.
 - `rows` is the number of character rows along the short side, 24 to 200. Required with `"draws": "cells"`. On a pixel wallpaper it turns the ASCII conversion on.
 - `paper` (0 to 0.6) tints the cell behind each character. Only for colourful ones.
+- `glow` (0 to 1.5, `cells` or `rows` only) lets characters brighter than about 0.5 throw light on what is around them. It costs almost nothing. 0.4 suits lit objects, 0.9 a lamp or a fire in the dark. A light source needs a few bright characters side by side: a single one is too small to glow.
 - `poster` is the second shown in the gallery. Choose a good moment.
 - `params` (up to 16) become sliders in the app and `p_speed`, `p_tint`, `p_fog` in the shader. Expose what a person would want to change: colour, pace, amount.
 
@@ -60,7 +61,7 @@ vec3 wallpaper(vec2 uv)   // "draws": "pixels", returns a colour
 vec4 cell(vec2 uv)        // "draws": "cells", returns colour and character code
 ```
 
-`uv` is 0,0 in the middle and runs -1 to 1 along the short side. The long side goes further: `view()` gives half the visible size. Phones are tall, so test `view().x < 1.2` and move things when needed.
+`uv` is 0,0 in the middle and runs -1 to 1 along the short side. The long side goes further: `view()` gives half the visible size. Phones are tall, so test `view().x < 1.2` and move things when needed. Three monitors side by side make one picture of about 48:9 (`view().x` near 5.3) when a person spreads a wallpaper over them: let the scene go on out there instead of ending at 16:9. Tag it `wide` if it was composed for that.
 
 | Name | Meaning |
 |---|---|
@@ -93,6 +94,7 @@ amoled render my-id -t 2,5,9,20 -o look.png
 amoled render my-id -t 4 --pointer=-0.5,0@0 --pointer=0.8,0.3@3 -o pointer.png
 amoled render my-id -t 1,2,4 --click=0.3,-0.2@0.5 -o click.png
 amoled render my-id -t 5 -s 1080x2400 -o phone.png
+amoled render my-id -t 5 -s 2880x540 -o three-screens.png
 amoled render my-id -t 5 --set speed=2 --set tint=#ff0000 -o params.png
 ```
 

@@ -195,6 +195,8 @@ struct Grid {
     size: (u32, u32),
     /// Rebuilt when the output size changes: cell texture and its bind group.
     cells: Option<(TextureView, BindGroup)>,
+    /// The pass that spreads light, its target, and the bind group it reads the cells with.
+    glow: Option<(RenderPipeline, Option<(TextureView, BindGroup)>)>,
     layout: [f32; 4],
 }
 
@@ -260,6 +262,10 @@ impl Scene {
                 rows,
                 size: (0, 0),
                 cells: None,
+                glow: match w.manifest.glow {
+                    0.0 => None,
+                    _ => Some((gpu.pipeline(w.compile(Pass::Glow)?.0, TextureFormat::Rgba8Unorm), None)),
+                },
                 layout: [0.0; 4],
             }),
             None => None,
@@ -322,8 +328,11 @@ impl Scene {
         }
         if let Some(view) = view {
             match &self.grid {
-                Some(Grid { cells: Some((cells, bind)), glyphs, layout: [x, y, w, h], .. }) => {
+                Some(Grid { cells: Some((cells, bind)), glyphs, glow, layout: [x, y, w, h], .. }) => {
                     // Only the characters this window shows, also when the picture is wider.
+                    // Light reaches a little further, in from the screen next door.
+                    let reach = if glow.is_some() { 7.0 * h } else { 0.0 };
+                    let window = [window[0] - reach, window[1] - reach, window[2] + 2.0 * reach, window[3] + 2.0 * reach];
                     let first = |start: f32, origin: f32, cell: f32| ((start - origin) / cell).floor().max(0.0) as u32;
                     let last = |end: f32, origin: f32, cell: f32| ((end - origin) / cell).ceil().max(1.0) as u32;
                     let (left, top) = (first(window[0], *x, *w), first(window[1], *y, *h));
@@ -332,6 +341,9 @@ impl Scene {
                     let (right, bottom) = (right.min(all.width), bottom.min(all.height));
                     let part = (right > left && bottom > top).then(|| [left, top, right - left, bottom - top]);
                     pass(&mut encoder, cells, &self.main, &self.binds[current], part);
+                    if let Some((blur, Some((light, cells)))) = glow {
+                        pass(&mut encoder, light, blur, cells, None);
+                    }
                     pass(&mut encoder, view, glyphs, bind, None);
                 }
                 _ => pass(&mut encoder, view, &self.main, &self.binds[current], None),
@@ -356,7 +368,14 @@ impl Grid {
         let usage = TextureUsages::RENDER_ATTACHMENT;
         let view = target(&gpu.device, cols as u32, rows as u32, TextureFormat::Rgba8Unorm, usage)
             .create_view(&Default::default());
-        let bind = gpu.bind(uniforms, &view, &gpu.font, &gpu.blank);
+        let mut bind = gpu.bind(uniforms, &view, &gpu.font, &gpu.blank);
+        if let Some((_, made)) = &mut self.glow {
+            let light = target(&gpu.device, (cols as u32).div_ceil(2), rows as u32, TextureFormat::Rgba8Unorm, usage)
+                .create_view(&Default::default());
+            bind = gpu.bind(uniforms, &view, &gpu.font, &light);
+            // Binding 4, because binding 1 is for memory, which no sampler may filter.
+            *made = Some((light, gpu.bind(uniforms, &gpu.blank, &gpu.font, &view)));
+        }
         self.cells = Some((view, bind));
         self.size = (w, h);
     }
@@ -442,7 +461,7 @@ mod tests {
     #[test]
     #[ignore = "needs a GPU: see tools/app-test.sh"]
     fn parts_of_a_spread_picture_match_the_whole() {
-        for (id, rows) in [("widow-walk", None), ("tilt-yard", Some(70))] {
+        for (id, rows) in [("widow-walk", None), ("tilt-yard", Some(70)), ("candle-nave", None)] {
             let w = Wallpaper::load(std::path::Path::new(&format!("../wallpapers/{id}"))).unwrap();
             let shoot = |part: [f32; 4]| {
                 let screen = Offscreen::new((part[2] as u32, part[3] as u32)).unwrap();

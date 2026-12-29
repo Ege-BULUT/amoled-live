@@ -58,6 +58,9 @@ pub struct Manifest {
     /// Keep 0 for black wallpapers: every tinted pixel is a pixel that is on.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub paper: f32,
+    /// How much light bright characters throw around them. 0 costs nothing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub glow: f32,
     #[serde(default = "default_fps")]
     pub fps: u32,
     /// Internal render resolution relative to the display.
@@ -83,6 +86,7 @@ pub enum Pass {
     Cells,
     Convert,
     State,
+    Glow,
     Glyph,
 }
 
@@ -267,6 +271,7 @@ impl Wallpaper {
             }
         }
         need((0.0..=0.6).contains(&m.paper), "paper must be 0-0.6".into());
+        need((0.0..=1.5).contains(&m.glow), "glow must be 0-1.5".into());
         need(m.rows.is_none_or(|r| ROWS.contains(&r)), "rows must be 24-200".into());
         need(m.draws == Draws::Pixels || m.rows.is_some(), "a wallpaper that draws cells needs rows".into());
         for (name, code) in [
@@ -302,8 +307,9 @@ impl Wallpaper {
             out.push_str(text);
             out.push('\n');
         };
-        if pass == Pass::Glyph {
-            out += include_str!("../runtime/glyph.glsl");
+        if let Pass::Glyph | Pass::Glow = pass {
+            out += &format!("#define al_glow {:?}\n", self.manifest.glow);
+            out += if pass == Pass::Glow { include_str!("../runtime/glow.glsl") } else { include_str!("../runtime/glyph.glsl") };
             return (out, parts);
         }
         out += AUTHOR;
@@ -327,7 +333,7 @@ impl Wallpaper {
             Pass::Cells => include_str!("../runtime/epilogue_cell.glsl"),
             Pass::Convert => include_str!("../runtime/epilogue_convert.glsl"),
             Pass::State => include_str!("../runtime/epilogue_state.glsl"),
-            Pass::Glyph => unreachable!(),
+            Pass::Glyph | Pass::Glow => unreachable!(),
         });
         (out, parts)
     }
