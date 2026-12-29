@@ -250,7 +250,7 @@ fn answer(path: &str, query: Option<&str>) -> Response<Cow<'static, [u8]>> {
         let input = serde_json::from_str(&input).unwrap_or(Value::Null);
         api(name, &input).map(|v| ("application/json", Cow::Owned(v.to_string().into_bytes())))
     } else {
-        file(path).map(|(kind, bytes)| (kind, Cow::Owned(bytes)))
+        file(path, query).map(|(kind, bytes)| (kind, Cow::Owned(bytes)))
     };
     let reply = |status, kind: &str, body| {
         Response::builder()
@@ -280,7 +280,7 @@ fn decode(s: &str) -> String {
 }
 
 /// Index, posters and packages. Installed ones come from disk and work offline.
-fn file(path: &str) -> Result<(&'static str, Vec<u8>), String> {
+fn file(path: &str, query: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
     if path == "index.json" {
         return gallery::index().map(|(_, bytes, _)| ("application/json", bytes));
     }
@@ -291,6 +291,7 @@ fn file(path: &str) -> Result<(&'static str, Vec<u8>), String> {
     }
     let dir = config::library().join(id);
     match folder {
+        "t" if name.ends_with(".avif") => moving(path, id, query).map(|b| ("image/avif", b)),
         "t" if dir.exists() => {
             let cached = dir.join("poster.jpg");
             if let Ok(bytes) = fs::read(&cached) {
@@ -310,6 +311,23 @@ fn file(path: &str) -> Result<(&'static str, Vec<u8>), String> {
         }
         _ => Err("not found".into()),
     }
+}
+
+/// The small moving pictures stay on disk, so a start downloads only those of new wallpapers.
+fn moving(path: &str, id: &str, query: Option<&str>) -> Result<Vec<u8>, String> {
+    let version = query.and_then(|q| q.strip_prefix("v=")).filter(|v| v.len() == 16 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+    let folder = config::dir().join("pictures");
+    let kept = folder.join(format!("{id}.{}", version.ok_or("not found")?));
+    if let Ok(bytes) = fs::read(&kept) {
+        return Ok(bytes);
+    }
+    let bytes = gallery::fetch(path, 1 << 20)?;
+    let _ = fs::create_dir_all(&folder);
+    for old in fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_stem().is_some_and(|s| s == id)) {
+        let _ = fs::remove_file(old);
+    }
+    let _ = fs::write(kept, &bytes);
+    Ok(bytes)
 }
 
 fn installed() -> Vec<Value> {
@@ -554,6 +572,13 @@ mod tests {
         for bad in ["../../etc", "a/b", "..", ""] {
             assert!(ask("delete", json!({"id": bad})).is_err(), "{bad}");
         }
+        // A picture is downloaded once per version, and the older one goes.
+        fs::create_dir_all(config::dir().join("pictures")).unwrap();
+        fs::write(config::dir().join("pictures/visor.0000000000000000"), "old").unwrap();
+        assert_eq!(answer("/t/visor.avif", Some("v=0123456789abcdef")).status(), 200);
+        let kept: Vec<_> = fs::read_dir(config::dir().join("pictures")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(kept, ["visor.0123456789abcdef"]);
+        assert_eq!(answer("/t/visor.avif", Some("v=../../../config")).status(), 400);
         assert_eq!(answer("/t/../../config.json", None).status(), 400);
         assert_eq!(answer("/api/state", Some("d=%7B%7D")).status(), 200);
     }

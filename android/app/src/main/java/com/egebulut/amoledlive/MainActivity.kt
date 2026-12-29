@@ -102,7 +102,7 @@ class MainActivity : Activity() {
             if (url.scheme != "https" || url.host != HOST || url.port != -1) return reply(403, "Forbidden", "text/plain", ByteArray(0))
             val path = url.path.orEmpty().trimStart('/').ifEmpty { "index.html" }
             return try {
-                val (type, body) = answer(path) { JSONObject(url.getQueryParameter("d") ?: "{}") }
+                val (type, body) = answer(path, url.getQueryParameter("v")) { JSONObject(url.getQueryParameter("d") ?: "{}") }
                 reply(200, "OK", type, body)
             } catch (e: Exception) {
                 reply(400, "Bad Request", "text/plain", (e.message ?: e.javaClass.simpleName).toByteArray())
@@ -116,7 +116,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun answer(path: String, input: () -> JSONObject): Pair<String, ByteArray> {
+    private fun answer(path: String, version: String?, input: () -> JSONObject): Pair<String, ByteArray> {
         if (path.startsWith("api/")) return "application/json" to api(path.drop(4), input()).toString().toByteArray()
         if (path == "index.json") return "application/json" to library.index()
         val folder = path.substringBefore('/', "")
@@ -124,6 +124,7 @@ class MainActivity : Activity() {
         if (folder.isEmpty()) return typeOf(path) to assets.open(path).use { it.readBytes() }
         val id = path.substringAfter('/').substringBeforeLast('.')
         require(Manifest.isSlug(id)) { "not found" }
+        if (folder == "t" && path.endsWith(".avif")) return "image/avif" to library.moving(id, requireNotNull(version))
         return when (folder) {
             "t" -> "image/jpeg" to if (library.posterFile(id).exists()) library.posterFile(id).readBytes() else library.fetch("t/$id.jpg", 4 shl 20)
             "p" -> "application/octet-stream" to if (library.packageFile(id).exists()) library.packageFile(id).readBytes() else library.download(id)

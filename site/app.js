@@ -19,7 +19,7 @@ function h(tag, props = {}, ...children) {
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const state = {
   app: false, tab: 'discover', gallery: [], installed: new Map(), favorites: new Set(), saved: {}, applied: null, enabled: false,
-  screens: [], target: null, span: false, backup: null,
+  screens: [], target: null, span: false, backup: null, fresh: new Set(),
   marks: new Map(), sort: 'hot', period: 'week', query: '', meaning: null, selected: null, problem: null, loading: true,
 };
 
@@ -120,15 +120,26 @@ function results() {
   return filter(list, state.marks);
 }
 
+// The gallery makes a small moving picture of every wallpaper, about 25 KB. The version in
+// the address lets the apps keep it on disk: a start downloads only what is new.
+function picture(w) {
+  const still = `t/${w.manifest.id}.jpg`;
+  const moving = !w.local && !calm.matches && `t/${w.manifest.id}.avif?v=${w.sha256.slice(0, 16)}`;
+  const img = h('img', { src: moving || still, alt: '', loading: 'lazy', decoding: 'async' });
+  if (moving) img.addEventListener('error', () => { img.src = still; }, { once: true });
+  return img;
+}
+
 function tile(w) {
   const m = w.manifest, id = m.id, owned = state.installed.has(id);
-  const screen = h('span', { className: 'screen' }, h('img', { src: `t/${id}.jpg`, alt: '', loading: 'lazy', decoding: 'async' }),
-    showing(id) && h('em', {}, t('applied')));
+  const screen = h('span', { className: 'screen' }, picture(w),
+    showing(id) ? h('em', {}, t('applied')) : state.fresh.has(id) && h('em', { className: 'fresh' }, t('fresh')));
   return h('li', {}, h('button', {
     type: 'button', className: `tile${owned ? ' owned' : ''}`, 'data-id': id, 'aria-current': String(state.selected === id),
     onclick: () => { select(id); if (owned) apply(id); },
     oncontextmenu: e => { e.preventDefault(); openMenu(id, e); },
-    onpointerenter: () => hover(id, screen), onpointerleave: () => hover(null),
+    // In the apps a look costs no download: only what is installed runs under the pointer.
+    onpointerenter: () => (owned || !state.app) && hover(id, screen), onpointerleave: () => hover(null),
   }, screen, h('b', {}, m.title, state.favorites.has(id) && h('i', { title: t('favorites') }, '★')),
   h('small', {}, w.local ? `${m.author}, ${t('local')}` : m.author)));
 }
@@ -598,11 +609,24 @@ render();
 const narrow = matchMedia('(max-width: 760px)'); // there the panel covers the wall
 if (state.applied && !narrow.matches) select(state.applied);
 const early = state.tab;
-try {
+// Asks the gallery for its list, a few KB, and notices what was not there the last time.
+let asked, list = '';
+async function look() {
+  asked = Date.now();
   const r = await fetch('index.json');
   if (!r.ok) throw new Error(await r.text());
-  state.gallery = (await r.json()).wallpapers;
-} catch (e) { state.problem = e.message; }
+  const text = await r.text();
+  if (text === list) return false;
+  list = text;
+  state.gallery = JSON.parse(text).wallpapers;
+  const ids = state.gallery.map(w => w.manifest.id), known = localStorage.known && new Set(JSON.parse(localStorage.known));
+  localStorage.known = JSON.stringify(ids);
+  const fresh = known ? ids.filter(id => !known.has(id)) : [];
+  fresh.forEach(id => state.fresh.add(id));
+  if (state.app && fresh.length) toast(t('freshCount', fresh.length), t('see'), () => { state.tab = 'discover'; $('sort').value = state.sort = 'new'; $('period').hidden = true; render(); });
+  return true;
+}
+try { await look(); } catch (e) { state.problem = e.message; }
 state.loading = false;
 if (!state.problem && state.tab === early) state.tab = 'discover';
 render();
@@ -615,6 +639,7 @@ async function again() {
   await refresh().catch(() => {});
   if (JSON.stringify([state.screens, state.applied, state.enabled]) !== before) { render(); renderPanel(); }
   await looksAgain?.();
+  if (Date.now() - asked > 10 * 60_000 && await look().catch(() => false)) { state.problem = null; render(); }
 }
 addEventListener('focus', again);
 // Android needs a moment before it reports the wallpaper that was just set.

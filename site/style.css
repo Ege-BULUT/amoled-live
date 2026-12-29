@@ -62,6 +62,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 214px minma
 .tile.owned:hover .screen { border-color: var(--include); }
 .tile[aria-current=true] .screen { box-shadow: 0 0 0 2px #000, 0 0 0 4px #fff; }
 .tile em { position: absolute; left: 0; bottom: 0; font-style: normal; font-size: 12px; font-weight: 600; padding: 3px 8px; background: var(--owned); color: #fff; }
+.tile em.fresh { background: #2350c4; }
 .tile b { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 15px; font-weight: 650; }
 .tile b i { font-style: normal; color: #f2c14e; }
 .tile small { color: var(--soft); font-size: 13px; }

@@ -112,6 +112,18 @@ class Library private constructor(private val app: Context) {
         bundled(path) ?: throw e
     }
 
+    /** The small moving pictures stay on the phone, so a start downloads only those of new wallpapers. */
+    fun moving(id: String, version: String): ByteArray {
+        require(Regex("[0-9a-f]{16}").matches(version)) { "not found" }
+        val folder = File(app.cacheDir, "pictures")
+        val kept = File(folder, "$id.$version")
+        if (kept.exists()) return kept.readBytes()
+        val bytes = fetch("t/$id.avif", 1 shl 20)
+        folder.listFiles { f -> f.nameWithoutExtension == id }.orEmpty().forEach { it.delete() }
+        write(kept, bytes)
+        return bytes
+    }
+
     private fun bundled(path: String) = runCatching { app.assets.open("gallery/$path").use { it.readBytes() } }.getOrNull()
 
     /** After a dead connection the copy inside the app answers at once until this time. */

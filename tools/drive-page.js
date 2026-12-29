@@ -7,7 +7,7 @@ import path from 'node:path';
 const { chromium } = (await import(process.env.PLAYWRIGHT ?? 'playwright')).default;
 const shots = process.argv[2];
 const read = p => ['dist', 'site'].map(root => path.join(root, p)).find(f => fs.existsSync(f));
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', jpg: 'image/jpeg', png: 'image/png', woff2: 'font/woff2' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', jpg: 'image/jpeg', avif: 'image/avif', png: 'image/png', woff2: 'font/woff2' };
 (async () => {
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM, args: process.platform === 'darwin' ? ['--use-angle=metal'] : [] });
   const ctx = await b.newContext({ viewport: { width: 1440, height: 860 }, locale: 'tr-TR' });
@@ -155,6 +155,14 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
   store.installed[0].sha256 = 'older'; await reopen();
   await tile(store.installed[0].manifest.id).click(); await page.waitForTimeout(300);
   check('an update is offered', await page.locator('#panel .actions button', { hasText: 'Güncelle' }).count() === 1);
+
+  // --- what is new in the gallery
+  await page.evaluate(() => { localStorage.known = JSON.stringify(JSON.parse(localStorage.known).filter(id => id !== 'perigee')); });
+  await reopen();
+  check('a new wallpaper is announced', await page.locator('#toast').isVisible() && await tile('perigee').locator('em').textContent() === 'Yeni');
+  await reopen();
+  check('and only once', !await page.locator('#toast').isVisible());
+  if (fs.existsSync('dist/t/perigee.avif')) check('the wall shows the small moving pictures', await tile('perigee').locator('img').evaluate(i => i.currentSrc.includes('.avif') && i.naturalWidth === 480));
 
   // --- phone
   await page.setViewportSize({ width: 390, height: 844 }); store.screens = [];
